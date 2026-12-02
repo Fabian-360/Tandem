@@ -40,7 +40,7 @@ const NAV = [
 let store;
 const S = {
   who: null, tab: 'start', sub: null, ready: false,
-  d: { events: [], todos: [], shop: [], expenses: [], fixed: [], sport: [], recipes: [], dates: [], trips: [], messages: [], reminders: [], photos: [], goals: [], diary: [], notes: [], wishes: [], pexpenses: [] },
+  d: { events: [], todos: [], shop: [], expenses: [], fixed: [], sport: [], recipes: [], dates: [], trips: [], messages: [], reminders: [], photos: [], goals: [], plans: [], exphotos: [], trainlog: [], diary: [], notes: [], wishes: [], pexpenses: [] },
   settings: {}, photo: null,
   ui: { calView: 'month', calOff: 0, filter: 'all', listTab: 'todo', mOff: 0, spEdit: false, doorOpen: false, msgOpen: false, recipe: null, dateIdea: null, trip: null },
   topImg: TOPS[Math.floor(Math.random() * TOPS.length)]
@@ -62,12 +62,24 @@ async function boot() {
   });
 }
 
+// Fotos zusätzlich auf dem Gerät zwischenspeichern, damit der Rahmen beim Start sofort gefüllt ist
+const pcache = {
+  db: null,
+  open() { return this.db || (this.db = new Promise((res) => { try { const r = indexedDB.open('tandem-cache', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } })); },
+  async get(k) { const db = await this.open(); if (!db) return null; return new Promise(res => { try { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); },
+  async put(k, v) { const db = await this.open(); if (!db) return; try { db.transaction('kv', 'readwrite').objectStore('kv').put(v, k); } catch (e) {} }
+};
+let photosLive = false, pcT = null;
+pcache.get('photos').then(arr => { if (arr && !photosLive && !S.d.photos.length) { S.d.photos = arr; render(); } });
 function startSession(who) {
   S.who = who;
   applyAccent();
   if (!S.ready) {
     S.ready = true;
-    ['events', 'todos', 'shop', 'expenses', 'fixed', 'sport', 'recipes', 'dates', 'trips', 'messages', 'reminders', 'photos', 'goals'].forEach(n => store.watch(n, (arr) => { S.d[n] = arr; render(); }));
+    ['events', 'todos', 'shop', 'expenses', 'fixed', 'sport', 'recipes', 'dates', 'trips', 'messages', 'reminders', 'photos', 'goals', 'plans', 'exphotos', 'trainlog'].forEach(n => store.watch(n, (arr) => {
+      if (n === 'photos') { if (!arr.length && !photosLive && S.d.photos.length) { setTimeout(() => { if (!photosLive) { photosLive = true; S.d.photos = arr; pcache.put('photos', arr); render(); } }, 5000); return; } photosLive = true; clearTimeout(pcT); pcT = setTimeout(() => pcache.put('photos', arr), 1500); }
+      S.d[n] = arr; render();
+    }));
     ['diary', 'notes', 'wishes', 'pexpenses'].forEach(n => store.watch(n, (arr) => { S.d[n] = arr; render(); }, { priv: true }));
     store.watchDoc('settings', (doc) => { S.settings = doc || {}; render(); startFx(); });
     store.watchDoc('photo', (doc) => { S.photo = doc; render(); });
@@ -102,6 +114,19 @@ function showWhoPicker() {
 function hideGate() { const g = $('#gate'); g.className = ''; g.innerHTML = ''; }
 
 // ---------------------------------------------------------------- Rendern
+// Bereiche mit großen Bildern (Bilderrahmen, Adventstür) werden nur neu gebaut, wenn sich ihr Inhalt ändert –
+// sonst wird derselbe DOM-Knoten wiederverwendet. Dadurch flackern die Bilder beim Neuzeichnen nicht.
+const KEEP = {};
+function keepHTML(key, html) { if (!KEEP[key] || KEEP[key].html !== html) KEEP[key] = { html, node: null }; return '<i data-kn="' + key + '"></i>'; }
+function placeKept(root) {
+  root.querySelectorAll('i[data-kn]').forEach(ph => {
+    const k = ph.dataset.kn, c = KEEP[k]; if (!c) return ph.remove();
+    if (!c.node) { const t = document.createElement('template'); t.innerHTML = c.html.trim(); c.node = t.content.firstElementChild; }
+    ph.replaceWith(c.node);
+    if (k === 'door') { c.node.classList.toggle('open', !!S.ui.doorOpen); }
+    if (k === 'frame') { const im = c.node.querySelectorAll('img.sl'); im.forEach((x, i) => x.classList.toggle('on', i === S.slide % im.length)); }
+  });
+}
 let rq = false;
 function render() { if (rq) return; rq = true; requestAnimationFrame(() => { rq = false; doRender(); }); }
 function doRender() {
@@ -115,6 +140,7 @@ function doRender() {
   const st = main.scrollTop;
   $('#top').innerHTML = viewTop();
   main.innerHTML = viewMain();
+  placeKept(main);
   $('#nav').innerHTML = NAV.map(n => '<button data-a="tab" data-v="' + n[0] + '" class="' + (S.tab === n[0] ? 'on' : '') + '"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + n[2] + '</svg>' + n[1] + '</button>').join('');
   main.querySelectorAll('[data-keep]').forEach(el => { if (keep[el.dataset.keep] != null) el.value = keep[el.dataset.keep]; });
   if (focus) { const el = main.querySelector('[data-keep="' + focus + '"]'); if (el) { el.focus(); try { el.setSelectionRange(selS, selE); } catch (e) {} } }
@@ -175,8 +201,21 @@ function computeTheme() {
 }
 
 const rnd = (n) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
-function particlesHTML(kind) {
-  if (kind === 'snow') return Array.from({ length: 30 }, (_, i) => '<span style="position:absolute;top:-12px;left:' + Math.round(rnd(i + 1) * 100) + '%;width:' + (3 + Math.round(rnd(i + 7) * 3)) + 'px;height:' + (3 + Math.round(rnd(i + 7) * 3)) + 'px;border-radius:50%;background:#fff;opacity:' + (0.6 + rnd(i + 5) * 0.4).toFixed(2) + ';animation:fall ' + (7 + rnd(i + 9) * 7).toFixed(1) + 's linear infinite;animation-delay:-' + (rnd(i + 11) * 14).toFixed(1) + 's"></span>').join('');
+// Schneeflocke mit sechs Armen
+function flakeSVG(w, op) {
+  const arm = '<line x1="0" y1="-9" x2="0" y2="9"/><line x1="0" y1="-6" x2="-2.6" y2="-8.4"/><line x1="0" y1="-6" x2="2.6" y2="-8.4"/><line x1="0" y1="6" x2="-2.6" y2="8.4"/><line x1="0" y1="6" x2="2.6" y2="8.4"/>';
+  return '<svg viewBox="-10 -10 20 20" width="' + w + '" height="' + w + '" style="display:block;opacity:' + op + ';filter:drop-shadow(0 0 1px rgba(70,95,130,.55))"><g stroke="#fff" stroke-width="1.5" stroke-linecap="round" fill="none">' + [0, 60, 120].map(r => '<g transform="rotate(' + r + ')">' + arm + '</g>').join('') + '</g></svg>';
+}
+function snowHTML(n, seed, dur, spread) {
+  return Array.from({ length: n }, (_, i) => {
+    const r = (k) => rnd(seed + i * 7 + k), big = r(1) > 0.45, w = big ? Math.round(9 + r(2) * 13) : Math.round(3 + r(2) * 3), d = (dur[0] + r(3) * (dur[1] - dur[0])).toFixed(1);
+    const inner = big ? flakeSVG(w, (0.75 + r(4) * 0.25).toFixed(2)) : '<span style="display:block;width:' + w + 'px;height:' + w + 'px;border-radius:50%;background:#fff;box-shadow:0 0 2px rgba(70,95,130,.5);opacity:' + (0.7 + r(4) * 0.3).toFixed(2) + '"></span>';
+    return '<span class="flk" style="left:' + (r(5) * 100).toFixed(1) + '%;animation-duration:' + d + 's;animation-delay:-' + (r(6) * spread).toFixed(1) + 's"><span class="flk-in" style="animation-duration:' + (2.4 + r(7) * 2.4).toFixed(1) + 's">' + inner + '</span></span>';
+  }).join('');
+}
+function particlesHTML(kind, n) {
+  if (kind === 'snow') return snowHTML(n || 26, 1, [6, 11], 11);
+  if (kind === 'snowOld') return Array.from({ length: 30 }, (_, i) => '<span style="position:absolute;top:-12px;left:' + Math.round(rnd(i + 1) * 100) + '%;width:' + (3 + Math.round(rnd(i + 7) * 3)) + 'px;height:' + (3 + Math.round(rnd(i + 7) * 3)) + 'px;border-radius:50%;background:#fff;opacity:' + (0.6 + rnd(i + 5) * 0.4).toFixed(2) + ';animation:fall ' + (7 + rnd(i + 9) * 7).toFixed(1) + 's linear infinite;animation-delay:-' + (rnd(i + 11) * 14).toFixed(1) + 's"></span>').join('');
   if (kind === 'confetti') { const c = ['#C4243B', '#F2B8C2', '#E8C468', '#fff', '#B9C8EC']; return Array.from({ length: 28 }, (_, i) => '<span style="position:absolute;top:-12px;left:' + Math.round(rnd(i + 1) * 100) + '%;width:' + (5 + Math.round(rnd(i + 7) * 4)) + 'px;height:' + (8 + Math.round(rnd(i + 3) * 6)) + 'px;border-radius:2px;background:' + c[i % c.length] + ';animation:fall ' + (4 + rnd(i + 9) * 4).toFixed(1) + 's linear infinite;animation-delay:-' + (rnd(i + 11) * 8).toFixed(1) + 's"></span>').join(''); }
   if (kind === 'hearts') { const c = ['#C4243B', '#F2B8C2', '#E8C468']; return Array.from({ length: 14 }, (_, i) => { const w = 10 + Math.round(rnd(i + 6) * 10); return '<svg viewBox="0 0 24 24" width="' + w + '" height="' + w + '" style="position:absolute;top:' + Math.round(rnd(i + 2) * 85) + '%;left:' + Math.round(rnd(i + 4) * 92) + '%;animation:tw ' + (1.8 + rnd(i + 8) * 2).toFixed(1) + 's ease-in-out infinite;animation-delay:-' + (rnd(i + 10) * 3).toFixed(1) + 's"><path d="M12 21s-7.5-4.6-9.5-9.2C1 8.3 3.2 5 6.6 5c2 0 3.6 1.1 5.4 3 1.8-1.9 3.4-3 5.4-3 3.4 0 5.6 3.3 4.1 6.8C19.5 16.4 12 21 12 21z" fill="' + c[i % 3] + '"/></svg>'; }).join(''); }
   return '';
@@ -189,7 +228,7 @@ function startFx() {
   const th = computeTheme(); fxStarted = true;
   if (!th || !th.fx) return;
   const fx = $('#fx'); let h = '';
-  if (th.fx === 'snow') h = Array.from({ length: 70 }, (_, i) => '<span style="position:absolute;top:0;left:' + Math.round(rnd(i + 61) * 100) + '%;width:' + (3 + Math.round(rnd(i + 71) * 4)) + 'px;height:' + (3 + Math.round(rnd(i + 71) * 4)) + 'px;border-radius:50%;background:#fff;box-shadow:0 0 3px rgba(120,140,160,.6);animation:snowAll ' + (2.6 + rnd(i + 81) * 2.4).toFixed(1) + 's linear ' + (rnd(i + 91) * 2.5).toFixed(1) + 's infinite"></span>').join('');
+  if (th.fx === 'snow') h = snowHTML(60, 61, [4.5, 7.5], 7);
   if (th.fx === 'flowers') { const c = ['#F2B8C2', '#FFFFFF', '#B9C8EC', '#F7D8E0', '#D7B4E8']; h = Array.from({ length: 16 }, (_, i) => { const w = 18 + Math.round(rnd(i + 101) * 20); return '<svg viewBox="0 0 40 40" width="' + w + '" height="' + w + '" style="position:absolute;left:-50px;top:' + Math.round(rnd(i + 111) * 70) + '%;--dx:' + (Math.round(window.innerWidth) + 100) + 'px;--dy:' + (Math.round(rnd(i + 131) * 260) - 60) + 'px;opacity:0;animation:drift ' + (5 + rnd(i + 141) * 3).toFixed(1) + 's ease-in-out ' + (rnd(i + 151) * 2.5).toFixed(1) + 's forwards"><g fill="' + c[i % 5] + '"><ellipse cx="20" cy="9" rx="6" ry="9"/><ellipse cx="20" cy="31" rx="6" ry="9"/><ellipse cx="9" cy="20" rx="9" ry="6"/><ellipse cx="31" cy="20" rx="9" ry="6"/></g><circle cx="20" cy="20" r="5" fill="#F3C64B"/></svg>'; }).join(''); }
   if (th.fx === 'balloons') { const c = ['#C4243B', '#F2B8C2', '#E8C468', '#B9C8EC', '#9CC5A1', '#D7B4E8']; h = Array.from({ length: 8 }, (_, i) => { const w = 46 + Math.round(rnd(i + 21) * 22); return '<button class="balloon" data-pop="1" aria-label="Ballon platzen lassen" style="left:' + Math.round(4 + rnd(i + 31) * 78) + '%;animation:rise ' + (6 + rnd(i + 41) * 3).toFixed(1) + 's ease-in ' + (rnd(i + 51) * 1.8).toFixed(1) + 's forwards"><svg viewBox="0 0 60 110" width="' + w + '" height="' + Math.round(w * 110 / 60) + '" aria-hidden="true"><path d="M30 72c-4 14 6 22 0 38" fill="none" stroke="#9A8F87" stroke-width="1.2"/><ellipse cx="30" cy="34" rx="26" ry="32" fill="' + c[i % 6] + '"/><path d="M26 66h8l-4 6z" fill="' + c[i % 6] + '"/><ellipse cx="21" cy="22" rx="6" ry="10" fill="#fff" opacity=".35"/></svg></button>'; }).join(''); }
   if (th.fx === 'lights') {
@@ -201,8 +240,9 @@ function startFx() {
       return '<svg viewBox="0 0 ' + W + ' 900" width="' + W + '" height="900" style="position:absolute;left:0;top:env(safe-area-inset-top)"><path d="M-10 ' + y0 + ' Q' + W / 2 + ' ' + c + ' ' + (W + 10) + ' ' + y1 + '" fill="none" stroke="#2F3A2C" stroke-width="2"/>' + b + '</svg>';
     }).join('');
   }
-  fx.innerHTML = '<div class="layer">' + h + '</div>';
-  setTimeout(() => { fx.innerHTML = ''; }, 61000);
+  const short = th.fx === 'snow';
+  fx.innerHTML = '<div class="layer' + (short ? ' short' : '') + '">' + h + '</div>';
+  setTimeout(() => { fx.innerHTML = ''; }, short ? 16000 : 61000);
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-pop]'); if (!b) return;
@@ -222,8 +262,8 @@ function greeting() {
 
 function frameHTML() {
   const pl = photoList();
-  return '<button class="frame" data-a="photo" aria-label="Fotos verwalten"><span class="inner">' + (pl.length ? pl.map((p, i) => '<img class="sl' + (i === (S.slide % pl.length) ? ' on' : '') + '" src="' + p.data + '" alt="Foto" style="' + photoStyle(p) + '">').join('') :
-    ICON.photo + '<span style="font-size:14px;font-weight:700;color:#4A3D39">Unsere Fotos</span><span style="font-size:11px;color:#6B5A55">Tippen zum Hochladen</span>') + '</span><img class="f" src="' + A('rahmen.png') + '" alt=""></button>';
+  return keepHTML('frame', '<button class="frame" data-a="photo" aria-label="Fotos verwalten"><span class="inner">' + (pl.length ? pl.map((p, i) => '<img class="sl" src="' + p.data + '" alt="Foto" decoding="async" style="' + photoStyle(p) + '">').join('') :
+    ICON.photo + '<span style="font-size:14px;font-weight:700;color:#4A3D39">Unsere Fotos</span><span style="font-size:11px;color:#6B5A55">Tippen zum Hochladen</span>') + '</span><img class="f" src="' + A('rahmen.png') + '" alt=""></button>');
 }
 function viewStart() {
   const d = today(), th = computeTheme();
@@ -231,7 +271,7 @@ function viewStart() {
   const special = !!th || !!L.dayImageKey(d);
   let h = '<div class="stack">';
   if (th) {
-    h += '<div class="festcard"><img src="' + A(th.img + '.jpg') + '" alt="" style="object-position:' + (th.pos || 'center') + '"><div class="particles">' + particlesHTML(th.parts) + '</div></div>';
+    h += keepHTML('fest', '<div class="festcard"><img src="' + A(th.img + '.jpg') + '" alt="" style="object-position:' + (th.pos || 'center') + '"><div class="particles">' + particlesHTML(th.parts) + '</div></div>');
     h += '<div style="padding:2px 4px 0"><div class="kicker">' + esc(th.kicker) + '</div><div class="ftitle">' + esc(th.title) + '</div><div class="fsub">' + esc(th.sub) + '</div>' +
       (th.extra ? '<div class="pill">' + esc(th.extra) + '</div>' : '') +
       (th.gift ? '<div><button class="chip" style="margin-top:12px" data-a="sub" data-v="notes">Zur Wunschliste ›</button></div>' : '') + '</div>';
@@ -266,8 +306,8 @@ function viewAdvent(th) {
   const lit = th.lit || 0, door = th.door, open = S.ui.doorOpen;
   let h = '<div class="adventrow"><div class="candles" aria-label="' + lit + ' von 4 Adventskerzen brennen">' +
     [1, 2, 3, 4].map(n => '<div class="candle"><img src="' + A(n <= lit ? 'kerze-an.jpg' : 'kerze-aus.jpg') + '" alt="" class="' + (n <= lit ? 'lit' : '') + '"><span class="num">' + n + '.</span></div>').join('') + '</div>' +
-    '<button class="door ' + (open ? 'open' : '') + '" data-a="door" aria-label="Türchen ' + door + (open ? ' schließen' : ' öffnen') + '"><span class="box"><img src="' + A('tuer-innen.jpg') + '" alt=""><img class="front" src="' + A('tuer' + ((door - 1) % 3 + 1) + '.jpg') + '" alt=""><span class="snow">' + particlesHTML('snow').slice(0, 2400) + '</span></span><span class="num" style="display:block;text-align:center;margin-top:6px">' + door + '</span></button></div>';
-  if (open) h += '<div class="poem"><div style="display:flex;justify-content:space-between;gap:8px"><span class="kicker" style="color:#B01F34">Türchen ' + door + '</span><span style="font-size:11px;color:#9A8F87">verschwindet nach 3 Minuten</span></div><div class="txt">' + esc(L.POEMS[door - 1]) + '</div></div>';
+    keepHTML('door', '<button class="door" data-a="door" aria-label="Türchen ' + door + ' öffnen oder schließen"><span class="box"><img src="' + A('tuer-innen.jpg') + '" alt=""><img class="front" src="' + A('tuer' + ((door - 1) % 3 + 1) + '.jpg') + '" alt=""><span class="snow">' + particlesHTML('snow', 12) + '</span></span><span class="dnum">' + door + '</span></button>') + '</div>';
+  h += '<div class="poem' + (open ? '' : ' hide') + '"><div style="display:flex;justify-content:space-between;gap:8px"><span class="kicker" style="color:#B01F34">Türchen ' + door + '</span><span style="font-size:11px;color:#9A8F87">verschwindet nach 3 Minuten</span></div><div class="txt">' + esc(L.POEMS[door - 1]) + '</div></div>';
   return h;
 }
 
@@ -380,25 +420,61 @@ function viewSub() {
   return viewStart();
 }
 
+const RCAT = { veggie: 'vegetarisch', fleisch: 'mit Fleisch' };
+const rInfo = (r) => [r.min ? r.min + ' Min' : '', RCAT[r.cat] || '', r.info || ''].filter(Boolean).join(' · ');
+const R_FILTERS = [['all', 'Alle'], ['fav', 'Nur Favoriten ❤️'], ['veggie', 'Vegetarisch'], ['fleisch', 'Mit Fleisch'], ['quick', 'Schnell (≤ 20 Min)']];
+const rMatch = (r, f) => f === 'fav' ? !!r.fav : f === 'veggie' ? r.cat === 'veggie' : f === 'fleisch' ? r.cat === 'fleisch' : f === 'quick' ? (Number(r.min) || 99) <= 20 : true;
 function viewCook() {
-  const rs = S.d.recipes.slice().sort((a, b) => (a.title || '').localeCompare(b.title || ''));
-  const pick = rs.find(r => r.id === S.ui.recipe);
+  const rs = S.d.recipes.slice().sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (a.title || '').localeCompare(b.title || ''));
+  const pick = rs.find(r => r.id === S.ui.recipe), rf = S.ui.rFilter || 'all';
   let h = '<div class="h1">Kochbuch</div>';
-  if (rs.length) h += '<button class="btn" data-a="randRecipe">Zufälliges Gericht</button>';
-  if (pick) h += '<div style="background:var(--acc-soft);border:2px solid var(--acc);border-radius:18px;padding:16px"><div class="kicker" style="color:var(--ink)">Heute gibt es</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + esc(pick.title) + '</div><div style="font-size:14px;margin-top:2px">' + esc(pick.info || '') + '</div>' +
-    ((pick.ingredients || '').trim() ? '<button class="btn small" style="margin-top:12px" data-a="toShop" data-id="' + pick.id + '">🛒 Zutaten auswählen</button>' : '') + '</div>';
-  h += rs.length ? rs.map(r => '<button class="card" style="width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center" data-a="editRecipe" data-id="' + r.id + '"><span><span style="display:block;font-size:16px;font-weight:700">' + esc(r.title) + '</span><span class="small muted">' + esc(r.info || '') + '</span></span><span class="small muted">' + esc(NAME[r.by] || '') + '</span></button>' + ((r.ingredients || '').trim() ? '<button class="chip" style="align-self:flex-start;margin-top:-6px" data-a="toShop" data-id="' + r.id + '">🛒 Zutaten auf die Einkaufsliste</button>' : '')).join('')
+  if (!S.settings.seedR) h += '<div class="card" style="background:var(--acc-soft);border-color:var(--acc)"><div style="font-size:16px;font-weight:800">Startpaket: 30 Alltagsrezepte</div><div class="small" style="margin:4px 0 10px">Schnell, gemischt vegetarisch und mit Fleisch, für 2 Personen. Danach ganz normal bearbeitbar.</div><button class="btn small" data-a="seedRecipes">Rezepte laden</button></div>';
+  if (rs.length) {
+    h += '<div class="card" style="padding:14px"><div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">' + R_FILTERS.map(f => '<button class="chip' + (rf === f[0] ? ' on' : '') + '" data-a="rFilter" data-v="' + f[0] + '">' + f[1] + '</button>').join('') + '</div><button class="btn" data-a="randRecipe">Zufälliges Gericht</button></div>';
+  }
+  if (pick) h += '<div style="background:var(--acc-soft);border:2px solid var(--acc);border-radius:18px;padding:16px"><div class="kicker" style="color:var(--ink)">Heute gibt es</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + (pick.fav ? '❤️ ' : '') + esc(pick.title) + '</div><div style="font-size:14px;margin-top:2px">' + esc(rInfo(pick)) + '</div>' +
+    '<div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">' + ((pick.ingredients || '').trim() ? '<button class="btn small" style="width:auto;padding:0 14px" data-a="toShop" data-id="' + pick.id + '">🛒 Zutaten auswählen</button>' : '') + '<button class="chip" data-a="editRecipe" data-id="' + pick.id + '">Rezept ansehen</button></div></div>';
+  h += rs.length ? rs.map(r => '<div class="card rcard"><div class="row" style="gap:10px;align-items:flex-start"><button class="rmain" data-a="editRecipe" data-id="' + r.id + '"><span style="display:block;font-size:16px;font-weight:700">' + esc(r.title) + '</span><span class="small muted">' + esc(rInfo(r)) + '</span></button><button class="heart' + (r.fav ? ' on' : '') + '" data-a="rFav" data-id="' + r.id + '" aria-label="' + (r.fav ? 'Aus Favoriten entfernen' : 'Zu Favoriten') + '">' + (r.fav ? '❤️' : '♡') + '</button></div>' +
+    ((r.ingredients || '').trim() ? '<button class="chip" style="margin-top:10px" data-a="toShop" data-id="' + r.id + '">🛒 Zutaten auf die Einkaufsliste</button>' : '') + '</div>').join('')
     : '<div class="empty">Noch keine Rezepte. Legt euer erstes an!</div>';
   return h + '<button class="btn-add" data-a="editRecipe">+ Rezept</button>';
 }
+const D_FILTERS = [['draussen', 'Draußen'], ['drinnen', 'Drinnen'], ['zuhause', 'Zuhause'], ['free', 'Kostenlos'], ['spontan', 'Ohne Buchen'], ['saison', 'Passt gerade']];
+const seasonNow = () => { const m = today().getMonth() + 1; return m === 12 || m <= 2 ? 'winter' : m <= 5 ? 'fruehling' : m <= 8 ? 'sommer' : 'herbst'; };
+function dateMatch(x) {
+  const f = S.ui.dFilter || {}, io = ['draussen', 'drinnen', 'zuhause'].filter(k => f[k]);
+  if (io.length && !io.includes(x.io || 'drinnen')) return false;
+  if (f.free && !x.free) return false;
+  if (f.spontan && x.book) return false;
+  if (f.saison && x.season && x.season !== seasonNow()) return false;
+  return true;
+}
+function wheelIdeas() {
+  const pool = S.d.dates.filter(x => !x.done && dateMatch(x));
+  let ids = (S.ui.wheelIds || []).filter(id => pool.some(x => x.id === id));
+  if (!S.ui.wheelIds || ids.length < Math.min(12, pool.length)) { const sh = pool.slice().sort(() => Math.random() - 0.5); ids = sh.slice(0, 12).map(x => x.id); S.ui.wheelIds = ids; }
+  return ids.map(id => pool.find(x => x.id === id)).filter(Boolean);
+}
+const dTags = (x) => [x.io === 'draussen' ? 'draußen' : x.io === 'zuhause' ? 'zuhause' : 'drinnen', x.free ? 'kostenlos' : '', x.book ? 'vorher buchen' : '', { winter: 'Winter', fruehling: 'Frühling', sommer: 'Sommer' }[x.season] || ''].filter(Boolean).join(' · ');
 function viewDates() {
-  const ds = S.d.dates, pick = ds.find(x => x.id === S.ui.dateIdea);
+  const ds = S.d.dates, pick = ds.find(x => x.id === S.ui.dateIdea), f = S.ui.dFilter || {};
   let h = '<div class="h1">Date-Ideen</div>';
-  const wds = ds.filter(x => !x.done).slice(0, 16);
-  if (wds.length >= 2) h += '<div class="card" style="padding:16px"><div class="wheelwrap"><div class="wptr"></div><div id="wheel" style="transform:rotate(' + (S.ui.wheelRot || 0) + 'deg)">' + wheelSVG(wds) + '</div></div><button class="btn" style="margin-top:14px" data-a="spinWheel">Rad drehen</button></div>';
-  else if (ds.length) h += '<button class="btn" data-a="randDate">Überrasch uns</button>';
-  if (pick) h += '<div style="background:var(--acc-soft);border:2px solid var(--acc);border-radius:18px;padding:16px"><div class="kicker" style="color:var(--ink)">Wie wär\'s mit</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + esc(pick.title) + '</div><div style="font-size:14px;margin-top:2px">' + esc(pick.desc || '') + '</div><button class="btn small" style="margin-top:12px" data-a="dateDone" data-id="' + pick.id + '">Haben wir gemacht ✓</button></div>';
-  h += ds.length ? ds.slice().sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0)).map(x => '<button class="card" style="width:100%;text-align:left" data-a="editDate" data-id="' + x.id + '"' + (x.done ? ' style="opacity:.6"' : '') + '><span style="display:block;font-size:16px;font-weight:700">' + (x.done ? '✓ ' : '') + esc(x.title) + '</span><span class="small muted">' + esc(x.desc || '') + '</span></button>').join('') : '<div class="empty">Noch keine Ideen gesammelt.</div>';
+  if (!S.settings.seedD) h += '<div class="card" style="background:var(--acc-soft);border-color:var(--acc)"><div style="font-size:16px;font-weight:800">Startpaket: 56 Date-Ideen in Hamburg</div><div class="small" style="margin:4px 0 10px">Draußen, drinnen, zuhause und je nach Jahreszeit – danach ganz normal bearbeitbar.</div><button class="btn small" data-a="seedDates">Ideen laden</button></div>';
+  if (ds.length) {
+    const wds = wheelIdeas(), cnt = ds.filter(x => !x.done && dateMatch(x)).length;
+    h += '<div class="card" style="padding:16px"><div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">' + D_FILTERS.map(d => '<button class="chip' + (f[d[0]] ? ' on' : '') + '" data-a="dFilter" data-v="' + d[0] + '">' + d[1] + '</button>').join('') + '</div>';
+    if (wds.length >= 2) h += '<div class="wheelwrap"><div class="wptr"></div><div id="wheel" style="transform:rotate(' + (S.ui.wheelRot || 0) + 'deg)">' + wheelSVG(wds) + '</div></div><button class="btn" style="margin-top:14px" data-a="spinWheel">Rad drehen</button>' +
+      '<div class="row small muted" style="justify-content:space-between;margin-top:8px"><span>' + wds.length + ' von ' + cnt + ' passenden Ideen im Rad</span>' + (cnt > wds.length ? '<button class="chip" data-a="wheelShuffle">Neu mischen</button>' : '') + '</div>';
+    else if (wds.length === 1) h += '<div class="small muted">Nur eine Idee passt zu den Filtern: <b>' + esc(wds[0].title) + '</b></div>';
+    else h += '<div class="small muted">Keine Idee passt zu diesen Filtern.</div>';
+    h += '</div>';
+  }
+  if (pick) h += '<div style="background:var(--acc-soft);border:2px solid var(--acc);border-radius:18px;padding:16px"><div class="kicker" style="color:var(--ink)">Wie wär\'s mit</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + esc(pick.title) + '</div><div style="font-size:14px;margin-top:2px">' + esc(pick.desc || '') + '</div><div class="small muted" style="margin-top:4px">' + esc(dTags(pick)) + '</div><button class="btn small" style="margin-top:12px" data-a="dateDone" data-id="' + pick.id + '">Haben wir gemacht ✓</button></div>';
+  if (ds.length) {
+    const open = S.ui.dList;
+    h += '<button class="chip" data-a="dList">' + (open ? 'Liste ausblenden' : 'Alle Ideen anzeigen (' + ds.length + ')') + '</button>';
+    if (open) h += ds.slice().sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || (a.title || '').localeCompare(b.title || '')).map(x => '<button class="card" style="width:100%;text-align:left' + (x.done ? ';opacity:.6' : '') + '" data-a="editDate" data-id="' + x.id + '"><span style="display:block;font-size:16px;font-weight:700">' + (x.done ? '✓ ' : '') + esc(x.title) + '</span><span class="small muted">' + esc(x.desc || '') + '</span><span style="display:block;font-size:12px;margin-top:3px;color:var(--acc-txt)">' + esc(dTags(x)) + '</span></button>').join('');
+  } else h += '<div class="empty">Noch keine Ideen gesammelt.</div>';
   return h + '<button class="btn-add" data-a="editDate">+ Idee</button>';
 }
 function viewNotes() {
@@ -633,8 +709,11 @@ function viewSport() {
   // Goodie-Liste je Spalte (der Reihe nach, danach geht es von vorne los)
   const gl = (k) => { const l = (st.goodieList && st.goodieList[k]) || []; return l.length ? l : [names[k]]; };
   const gName = (k, i) => { const l = gl(k); return l[i % l.length]; };
-  let h = '<div class="stack"><div class="row" style="justify-content:space-between;align-items:flex-start"><div style="min-width:0"><div class="row" style="gap:8px;flex-wrap:nowrap;margin-top:6px"><span class="fell" style="font-size:25px;white-space:nowrap">Sport-Liste</span><button class="chip ' + (edit ? 'on' : '') + '" data-a="spEdit">' + (edit ? 'Fertig' : 'Bearbeiten') + '</button><button class="qbtn' + (S.ui.spHelp ? ' on' : '') + '" data-a="spHelp" aria-label="Regeln anzeigen">?</button></div></div>' +
-    '<div class="counter"><div style="font-size:22px;font-weight:800;line-height:1;color:#2B3A55">' + total + '</div><div style="font-size:11px;font-weight:700;margin-top:3px" class="muted">Goodies<br>eingelöst</div></div></div>';
+  const tabs = '<div class="seg"><button class="' + (S.ui.spTab !== 'plan' ? 'on' : '') + '" data-a="spTab" data-v="list">Liste</button><button class="' + (S.ui.spTab === 'plan' ? 'on' : '') + '" data-a="spTab" data-v="plan">Trainingsplan' + (S.ui.train ? ' ●' : '') + '</button></div>';
+  if (S.ui.spTab === 'plan') return '<div class="stack"><span class="fell" style="font-size:28px;margin-top:6px">Sport</span>' + tabs + (S.ui.exOpen ? viewExercise() : S.ui.train ? viewTrain() : viewPlan()) + '</div>';
+  let h = '<div class="stack"><div class="row" style="justify-content:space-between;align-items:flex-start"><div style="min-width:0"><div class="row" style="gap:8px;flex-wrap:nowrap;margin-top:6px"><span class="fell" style="font-size:28px;white-space:nowrap">Sport</span><button class="chip ' + (edit ? 'on' : '') + '" data-a="spEdit">' + (edit ? 'Fertig' : 'Bearbeiten') + '</button><button class="qbtn' + (S.ui.spHelp ? ' on' : '') + '" data-a="spHelp" aria-label="Regeln anzeigen">?</button></div></div>' +
+    '<div class="counter"><div style="font-size:22px;font-weight:800;line-height:1;color:#2B3A55">' + total + '</div><div style="font-size:11px;font-weight:700;margin-top:3px" class="muted">Goodies<br>eingelöst</div></div></div>' + tabs;
+  if (S.ui.train) h += '<button class="card" style="width:100%;text-align:left;background:var(--acc-soft);border-color:var(--acc)" data-a="spTab" data-v="plan"><b>Training läuft</b> <span class="small">– weitermachen ›</span></button>';
   if (S.ui.spHelp) h += '<div class="card" style="font-size:14px;line-height:1.5"><div style="font-size:15px;font-weight:800;margin-bottom:6px">So funktioniert die Sport-Liste</div>' +
     '<div>🎁 <b>Goodies:</b> Alle 5 Einträge gibt es ein Goodie vom anderen. Die Punkte oben in jeder Spalte zeigen, wie weit ihr seid.</div>' +
     '<div style="margin-top:6px">✅ <b>Einlösen:</b> Nur wer das Goodie bekommt, hakt es ab. Das „Wir“-Goodie zählt erst, wenn ihr beide bestätigt habt.</div>' +
@@ -658,6 +737,100 @@ function viewSport() {
       (N ? list.map((e, j) => '<div class="spentry"><span class="p">' + esc(e.place) + '</span><span style="font-size:11px" class="muted">' + L.fmtDM(e.date) + ((N - j) % 5 === 0 ? ' · Goodie' : '') + '</span>' + (edit ? '<button class="spdel" data-a="delSport" data-id="' + e.id + '" aria-label="Eintrag löschen">×</button>' : '') + '</div>').join('') : '<div class="spentry"><span style="font-family:Caveat,cursive;font-size:18px;color:#9A8F87">noch leer</span></div>') + '</div>';
   }).join('') + '</div></div>';
   return h;
+}
+
+// ---------------------------------------------------------------- Trainingsplan
+const exKey = (n) => (n || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const planOf = (w) => S.d.plans.find(p => p.id === w) || { id: w, owner: w, days: [] };
+const exFind = (w, exId) => { for (const d of planOf(w).days) for (const x of (d.ex || [])) if (x.id === exId) return { day: d, ex: x }; return null; };
+const fmtSet = (o) => { if (!o) return ''; const a = []; if (o.sets || o.reps) a.push((o.sets || '?') + '×' + (o.reps || '?')); if (o.weight !== '' && o.weight != null && Number(o.weight) > 0) a.push(fmtN(o.weight) + ' kg'); return a.join(' · '); };
+const logsOf = (who, key) => S.d.trainlog.filter(l => l.who === who && l.key === key).sort((a, b) => (a.date + (a.at || 0)) < (b.date + (b.at || 0)) ? -1 : 1);
+const lastLog = (who, key) => { const l = logsOf(who, key); return l[l.length - 1] || null; };
+const rid = () => Math.random().toString(36).slice(2, 9);
+function savePlan(days) { const w = S.who; return store.set('plans', w, { owner: w, days, updated: Date.now() }); }
+function cloneDays() { return JSON.parse(JSON.stringify(planOf(S.who).days || [])); }
+
+// Text aus der Notizen-App in Trainingstage und Übungen zerlegen
+function parsePlan(text) {
+  const days = []; let cur = null;
+  const newDay = (name) => { cur = { id: rid(), name: name || 'Tag ' + String.fromCharCode(65 + days.length), ex: [] }; days.push(cur); };
+  (text || '').split(/\r?\n/).forEach(raw => {
+    let s = raw.replace(/^\s*(?:[-•*–·▪︎◦]|\d+[.)])\s*/, '').trim();
+    if (!s) return;
+    const sr = s.match(/(\d+)\s*[x×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i), kg = s.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilo)\b/i);
+    const isHead = /^#+\s*/.test(s) || (/:$/.test(s) && !sr && !kg) || (/^(tag|day|training|einheit)\s*[\w\d]{0,3}\b/i.test(s) && !sr && !kg);
+    if (isHead) { newDay(s.replace(/^#+\s*/, '').replace(/:$/, '').trim()); return; }
+    if (!cur) newDay('Tag A');
+    let note = ''; const pm = s.match(/\(([^)]*)\)/); if (pm) { note = pm[1].trim(); s = s.replace(pm[0], ' '); }
+    let name = s; if (sr) name = name.replace(sr[0], ' '); if (kg) name = name.replace(kg[0], ' ');
+    name = name.replace(/\b(sätze|saetze|sets|wdh|wiederholungen|reps)\b/gi, ' ').replace(/[|:,;–-]+\s*$/g, '').replace(/^\s*[|:,;–-]+/, '').replace(/\s{2,}/g, ' ').trim();
+    if (!name) return;
+    cur.ex.push({ id: rid(), name, sets: sr ? Number(sr[1]) : '', reps: sr ? sr[2].replace(/\s/g, '') : '', weight: kg ? num(kg[1]) : '', note, link: '' });
+  });
+  return days.filter(d => d.ex.length || days.length === 1);
+}
+
+function sparkline(logs) {
+  const pts = logs.filter(l => Number(l.weight) > 0); if (pts.length < 2) return '';
+  const W = 300, H = 90, P = 8, ws = pts.map(l => Number(l.weight)), mn = Math.min(...ws), mx = Math.max(...ws), rg = mx - mn || 1;
+  const xy = pts.map((l, i) => [P + i * (W - 2 * P) / (pts.length - 1), H - P - (Number(l.weight) - mn) / rg * (H - 2 * P)]);
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="display:block;margin-top:6px"><polyline fill="none" stroke="var(--acc)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="' + xy.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>' +
+    xy.map((p, i) => '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="' + (ws[i] === mx ? 5 : 3) + '" fill="' + (ws[i] === mx ? '#E2B53A' : 'var(--acc)') + '"/>').join('') + '</svg>' +
+    '<div class="row small muted" style="justify-content:space-between"><span>' + L.fmtDM(pts[0].date) + ' · ' + fmtN(ws[0]) + ' kg</span><span>🏆 ' + fmtN(mx) + ' kg</span></div>';
+}
+
+function viewPlan() {
+  const ow = S.ui.planOwner || S.who, mine = ow === S.who, plan = planOf(ow), ed = mine && S.ui.planEdit;
+  let h = '<div class="seg"><button class="' + (ow === 'f' ? 'on' : '') + '" data-a="planOwner" data-v="f">Plan Fabian</button><button class="' + (ow === 'p' ? 'on' : '') + '" data-a="planOwner" data-v="p">Plan Lena</button></div>';
+  if (!mine) h += '<div class="small muted" style="text-align:center">Nur ansehen – bearbeiten kann nur ' + NAME[ow] + '.</div>';
+  if (mine) h += '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="chip ' + (ed ? 'on' : '') + '" data-a="planEdit">' + (ed ? 'Fertig' : 'Plan bearbeiten') + '</button><button class="chip" data-a="planImport">Aus Notiz einfügen</button></div>';
+  if (!plan.days.length) return h + '<div class="empty">' + (mine ? 'Noch kein Plan. Kopier deine Notiz und tippe auf „Aus Notiz einfügen“ – oder leg einen Trainingstag an.' : NAME[ow] + ' hat noch keinen Plan angelegt.') + '</div>' + (mine ? '<button class="btn-add" data-a="dayEdit">+ Trainingstag</button>' : '');
+  const thumbs = (exId) => S.d.exphotos.filter(p => p.ex === exId);
+  plan.days.forEach((d, di) => {
+    h += '<div class="card" style="padding:14px 16px"><div class="row" style="justify-content:space-between;gap:8px"><span style="font-size:18px;font-weight:800">' + esc(d.name) + '</span>' +
+      (ed ? '<span class="row" style="gap:6px"><button class="mini" data-a="dayMove" data-id="' + d.id + '" data-v="-1"' + (di ? '' : ' disabled') + '>↑</button><button class="mini" data-a="dayMove" data-id="' + d.id + '" data-v="1"' + (di < plan.days.length - 1 ? '' : ' disabled') + '>↓</button><button class="mini" data-a="dayEdit" data-id="' + d.id + '">✎</button></span>'
+        : mine && (d.ex || []).length ? '<button class="btn small" style="width:auto;padding:0 14px" data-a="trainStart" data-id="' + d.id + '">▶ Starten</button>' : '') + '</div>';
+    h += (d.ex || []).map((x, xi) => { const ph = thumbs(x.id); return '<div class="exrow"><button class="exmain" data-a="exOpen" data-id="' + x.id + '">' + (ph.length ? '<img src="' + ph[0].data + '" alt="">' : '<span class="exnum">' + (xi + 1) + '</span>') + '<span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:700">' + esc(x.name) + '</span><span class="small muted">' + esc(fmtSet(x) || 'ohne Vorgabe') + '</span></span><span class="muted">›</span></button>' +
+      (ed ? '<span class="row" style="gap:4px"><button class="mini" data-a="exMove" data-id="' + x.id + '" data-v="-1">↑</button><button class="mini" data-a="exMove" data-id="' + x.id + '" data-v="1">↓</button></span>' : '') + '</div>'; }).join('');
+    if (ed) h += '<button class="chip" style="margin-top:10px" data-a="exEdit" data-v="' + d.id + '">+ Übung</button>';
+    h += '</div>';
+  });
+  if (ed) h += '<button class="btn-add" data-a="dayEdit">+ Trainingstag</button>';
+  return h;
+}
+
+function viewExercise() {
+  const ow = S.ui.planOwner || S.who, f = exFind(ow, S.ui.exOpen); if (!f) { S.ui.exOpen = null; return viewPlan(); }
+  const x = f.ex, mine = ow === S.who, ph = S.d.exphotos.filter(p => p.ex === x.id).sort((a, b) => (a.at || 0) - (b.at || 0)), key = exKey(x.name);
+  let h = '<button class="back" data-a="exClose">‹ ' + esc(f.day.name) + '</button><div class="h1" style="margin-top:-4px">' + esc(x.name) + '</div>';
+  h += '<div class="card"><div class="row" style="gap:18px;flex-wrap:wrap"><span><span class="small muted" style="display:block">Vorgabe</span><b style="font-size:17px">' + esc(fmtSet(x) || '–') + '</b></span>' + (x.link ? '<a class="chip" href="' + esc(x.link) + '" target="_blank" rel="noopener">▶ Video ansehen</a>' : '') + '</div>' + (x.note ? '<div style="margin-top:10px;font-size:15px;line-height:1.45;white-space:pre-line">' + esc(x.note) + '</div>' : '') + '</div>';
+  h += '<div style="font-size:16px;font-weight:800;margin-top:4px">Ausführung</div>';
+  h += ph.length ? '<div class="exgal">' + ph.map(p => '<span class="exph"><button data-a="lightbox" data-id="' + p.id + '"><img src="' + p.data + '" alt="Ausführung"></button>' + (mine ? '<button class="exdel" data-a="exPhotoDel" data-id="' + p.id + '" aria-label="Foto löschen">×</button>' : '') + '</span>').join('') + '</div>' : '<div class="small muted">' + (mine ? 'Noch keine Fotos. Lade Bilder hoch, die zeigen, wie die Übung geht.' : 'Noch keine Fotos.') + '</div>';
+  if (mine) h += '<button class="chip" data-a="exPhotoAdd" data-id="' + x.id + '">+ Fotos hinzufügen</button>';
+  ['f', 'p'].forEach(w => {
+    const lg = logsOf(w, key); if (!lg.length) return;
+    const last = lg.slice(-6).reverse();
+    h += '<div class="card"><div style="font-size:16px;font-weight:800;color:' + (w === 'p' ? '#C76A80' : COL[w]) + '">Verlauf ' + NAME[w] + '</div>' + sparkline(lg) +
+      '<div style="margin-top:8px">' + last.map(l => '<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--soft-line);font-size:14px"><span class="muted">' + L.fmtDM(l.date) + (l.together ? ' · zusammen' : '') + '</span><b>' + esc(fmtSet(l)) + '</b></div>').join('') + '</div></div>';
+  });
+  if (mine) h += '<button class="btn ghost" data-a="exEdit" data-id="' + x.id + '">Übung bearbeiten</button>';
+  return h;
+}
+
+function viewTrain() {
+  const T = S.ui.train, plan = planOf(S.who), d = plan.days.find(x => x.id === T.day); if (!d) { S.ui.train = null; return viewPlan(); }
+  const pa = other();
+  let h = '<div class="row" style="justify-content:space-between"><div><div class="kicker">Training läuft</div><div class="h1" style="margin:2px 0 0">' + esc(d.name) + '</div></div><button class="chip" data-a="trainCancel">Abbrechen</button></div>';
+  h += '<div class="small muted">Hak ab, was du gemacht hast. Mit „+ ' + NAME[pa] + '“ trägst du ' + NAME[pa] + 's Werte dazu ein – dann zählt es als gemeinsames Training.</div>';
+  const inp = (exId, w, f, v, ph) => '<label class="tin"><span>' + ph + '</span><input inputmode="decimal" data-tr="' + exId + '|' + w + '|' + f + '" value="' + esc(v == null ? '' : String(v)) + '"></label>';
+  (d.ex || []).forEach(x => {
+    const r = T.rows[x.id], key = exKey(x.name), lm = lastLog(S.who, key), lp = lastLog(pa, key);
+    h += '<div class="card tcard' + (r.done ? ' done' : '') + '"><div class="row" style="gap:12px"><button class="cbig' + (r.done ? ' on' : '') + '" data-a="trainDone" data-id="' + x.id + '" aria-label="erledigt">' + (r.done ? ICON.check : '') + '</button><button style="flex:1;text-align:left;background:none;border:none;padding:0" data-a="exOpen" data-id="' + x.id + '"><span style="display:block;font-size:16px;font-weight:800">' + esc(x.name) + '</span><span class="small muted">' + (lm ? 'Letztes Mal: ' + esc(fmtSet(lm)) : 'Vorgabe: ' + esc(fmtSet(x) || '–')) + '</span></button></div>' +
+      '<div class="trow"><span class="tw" style="color:' + (S.who === 'p' ? '#C76A80' : COL[S.who]) + '">' + me() + '</span>' + inp(x.id, 'me', 'sets', r.me.sets, 'Sätze') + inp(x.id, 'me', 'reps', r.me.reps, 'Wdh') + inp(x.id, 'me', 'weight', r.me.weight, 'kg') + '</div>' +
+      (r.pa ? '<div class="trow"><span class="tw" style="color:' + (pa === 'p' ? '#C76A80' : COL[pa]) + '">' + NAME[pa] + '</span>' + inp(x.id, 'pa', 'sets', r.pa.sets, 'Sätze') + inp(x.id, 'pa', 'reps', r.pa.reps, 'Wdh') + inp(x.id, 'pa', 'weight', r.pa.weight, 'kg') + '<button class="mini" data-a="trainPa" data-id="' + x.id + '" aria-label="entfernen">×</button></div>' + (lp ? '<div class="small muted" style="margin-left:56px">' + NAME[pa] + ' letztes Mal: ' + esc(fmtSet(lp)) + '</div>' : '')
+        : '<button class="chip" style="margin-top:8px" data-a="trainPa" data-id="' + x.id + '">+ ' + NAME[pa] + '</button>') + '</div>';
+  });
+  return h + '<button class="btn" data-a="trainFinish">Training beenden und speichern</button>';
 }
 
 // ---------------------------------------------------------------- Tagebuch
@@ -736,9 +909,11 @@ const ACT = {
   demoWho(v) { store.setWho(v); S.who = v; applyAccent(); S.ui.msgOpen = false; render(); },
   logout() { if (confirm('Wirklich abmelden?')) store.logout().then(() => location.reload()); },
   door() {
+    // Ohne komplettes Neuzeichnen: nur Klassen umschalten, damit die Animation flüssig läuft
     clearTimeout(ACT._doorT);
-    if (S.ui.doorOpen) return set('doorOpen', false);
-    set('doorOpen', true); ACT._doorT = setTimeout(() => set('doorOpen', false), 180000);
+    const flip = (o) => { S.ui.doorOpen = o; const d = document.querySelector('.door'), p = document.querySelector('.poem'); if (d) d.classList.toggle('open', o); if (p) p.classList.toggle('hide', !o); };
+    if (S.ui.doorOpen) return flip(false);
+    flip(true); ACT._doorT = setTimeout(() => flip(false), 180000);
   },
   react(v, el) { store.update('messages', el.dataset.id, { reaction: v }); },
   msgOpen() { set('msgOpen', true); setTimeout(() => { const t = document.querySelector('[data-keep="msg"]'); if (t) t.focus(); }, 50); },
@@ -780,6 +955,80 @@ const ACT = {
         d.paidBy = f.paidBy || S.who; return x ? store.update('expenses', x.id, d) : store.add('expenses', d); },
       x ? () => store.remove(kind === 'priv' ? 'pexpenses' : 'expenses', x.id, { priv: kind === 'priv' }) : null);
   },
+  spTab(v) { S.ui.exOpen = null; set('spTab', v); },
+  planOwner(v) { S.ui.exOpen = null; S.ui.planEdit = false; set('planOwner', v); },
+  planEdit() { set('planEdit', !S.ui.planEdit); },
+  planImport() {
+    const has = planOf(S.who).days.length;
+    openSheet('Plan aus Notiz einfügen', '<div class="small muted">Kopier deine Notiz aus der Notizen-App und füg sie hier ein. Tandem erkennt Zeilen wie „Bankdrücken 3x10 40 kg“. Überschriften wie „Tag A:“ oder „Push:“ werden zu Trainingstagen. Alles lässt sich danach noch ändern.</div>' +
+      fArea('txt', 'Dein Plan', '', 'Tag A – Oberkörper:\nBankdrücken 3x10 40 kg\nRudern 3x12 30 kg (Rücken gerade)\n\nTag B – Beine:\nKniebeugen 4x8 50 kg') +
+      (has ? fSel('mode', 'Was soll passieren?', 'add', [['add', 'An meinen Plan anhängen'], ['replace', 'Meinen Plan ersetzen']]) : ''),
+      (f) => { const days = parsePlan(f.txt); if (!days.length || !days.some(d => d.ex.length)) { alert('Ich habe keine Übungen erkannt. Steht pro Zeile eine Übung?'); return false; }
+        const n = days.reduce((a, d) => a + d.ex.length, 0); const out = f.mode === 'add' ? cloneDays().concat(days) : days;
+        return savePlan(out).then(() => toast(days.length + (days.length === 1 ? ' Tag' : ' Tage') + ' mit ' + n + ' Übungen übernommen')); });
+  },
+  dayEdit(id) {
+    const days = cloneDays(), d = id ? days.find(x => x.id === id) : null;
+    openSheet(d ? 'Trainingstag' : 'Neuer Trainingstag', fText('name', 'Name', d && d.name, 'Tag A – Oberkörper', 'required'),
+      (f) => { if (!f.name.trim()) return false; if (d) d.name = f.name.trim(); else days.push({ id: rid(), name: f.name.trim(), ex: [] }); return savePlan(days); },
+      d ? () => { if (!confirm('Trainingstag „' + d.name + '“ mit allen Übungen löschen?')) return false; return savePlan(days.filter(x => x.id !== id)); } : null);
+  },
+  dayMove(id, el) { const days = cloneDays(), i = days.findIndex(x => x.id === el.dataset.id), j = i + Number(el.dataset.v); if (i < 0 || j < 0 || j >= days.length) return; [days[i], days[j]] = [days[j], days[i]]; savePlan(days); },
+  exMove(_, el) { const days = cloneDays(); for (const d of days) { const i = d.ex.findIndex(x => x.id === el.dataset.id); if (i < 0) continue; const j = i + Number(el.dataset.v); if (j < 0 || j >= d.ex.length) return; [d.ex[i], d.ex[j]] = [d.ex[j], d.ex[i]]; return savePlan(days); } },
+  exEdit(v, el) {
+    const days = cloneDays(), exId = el.dataset.id; let day = null, x = null;
+    if (exId) days.forEach(d => d.ex.forEach(e => { if (e.id === exId) { day = d; x = e; } })); else day = days.find(d => d.id === el.dataset.v);
+    if (!day) return;
+    openSheet(x ? 'Übung bearbeiten' : 'Neue Übung', fText('name', 'Übung', x && x.name, 'Bankdrücken', 'required') +
+      '<div class="row" style="gap:10px"><label class="field" style="flex:1">Sätze<input name="sets" inputmode="numeric" value="' + esc(x ? x.sets : '') + '" placeholder="3"></label><label class="field" style="flex:1">Wdh.<input name="reps" value="' + esc(x ? x.reps : '') + '" placeholder="10"></label><label class="field" style="flex:1">kg<input name="weight" inputmode="decimal" value="' + esc(x && x.weight !== '' ? fmtN(x.weight) : '') + '" placeholder="40"></label></div>' +
+      fSel('day', 'Trainingstag', day.id, days.map(d => [d.id, d.name])) + fArea('note', 'Hinweise zur Ausführung', x && x.note, 'z. B. Ellbogen eng, langsam ablassen') + fText('link', 'Videolink (optional)', x && x.link, 'https://…'),
+      (f) => { if (!f.name.trim()) return false; const d = { id: x ? x.id : rid(), name: f.name.trim(), sets: f.sets ? Number(f.sets) || f.sets : '', reps: (f.reps || '').trim(), weight: f.weight ? num(f.weight) : '', note: (f.note || '').trim(), link: (f.link || '').trim() };
+        days.forEach(dd => { dd.ex = dd.ex.filter(e => e.id !== d.id); }); const target = days.find(dd => dd.id === f.day) || day;
+        target.ex.push(d);
+        if (x && target === day) { const orig = planOf(S.who).days.find(dd => dd.id === day.id).ex.map(e => e.id); target.ex.sort((a, b) => orig.indexOf(a.id) - orig.indexOf(b.id)); }
+        return savePlan(days); },
+      x ? () => { if (!confirm('Übung „' + x.name + '“ löschen?')) return false; days.forEach(dd => { dd.ex = dd.ex.filter(e => e.id !== x.id); }); S.ui.exOpen = null; return savePlan(days); } : null);
+  },
+  exOpen(id) { S.ui.exFrom = S.ui.train ? 'train' : 'plan'; if (S.ui.train) S.ui.planOwner = S.who; set('exOpen', id); $('#main').scrollTop = 0; },
+  exClose() { set('exOpen', null); },
+  exPhotoAdd(id) { S.ui.exPhotoFor = id; $('#exPhotoInput').click(); },
+  async exPhotoDel(id) { if (confirm('Foto löschen?')) await store.remove('exphotos', id); },
+  lightbox(id) { const p = S.d.exphotos.find(x => x.id === id); if (!p) return; const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = '<img src="' + p.data + '" alt="">'; lb.onclick = () => lb.remove(); document.body.appendChild(lb); },
+  trainStart(id) {
+    const d = planOf(S.who).days.find(x => x.id === id); if (!d) return;
+    const rows = {}; d.ex.forEach(x => { const l = lastLog(S.who, exKey(x.name)); rows[x.id] = { done: false, me: { sets: l ? l.sets : x.sets, reps: l ? l.reps : x.reps, weight: l ? l.weight : x.weight }, pa: null }; });
+    S.ui.planOwner = S.who; S.ui.exOpen = null; set('train', { day: id, rows, started: Date.now() }); $('#main').scrollTop = 0;
+  },
+  trainCancel() { if (confirm('Training abbrechen? Die Eingaben gehen verloren.')) set('train', null); },
+  trainDone(id) { const r = S.ui.train.rows[id]; r.done = !r.done; render(); },
+  trainPa(id) {
+    const r = S.ui.train.rows[id]; if (r.pa) { r.pa = null; return render(); }
+    const x = exFind(S.who, id).ex, l = lastLog(other(), exKey(x.name)); r.pa = { sets: l ? l.sets : x.sets, reps: l ? l.reps : x.reps, weight: l ? l.weight : '' }; render();
+  },
+  trainFinish() {
+    const T = S.ui.train, d = planOf(S.who).days.find(x => x.id === T.day), done = d.ex.filter(x => T.rows[x.id].done);
+    if (!done.length) return alert('Hak erst die Übungen ab, die du gemacht hast.');
+    const together = done.some(x => T.rows[x.id].pa), places = Array.from(new Set(S.d.sport.slice().sort((a, b) => a.date < b.date ? 1 : -1).map(e => e.place))).slice(0, 6);
+    openSheet('Training speichern', '<div class="small muted">' + done.length + ' von ' + d.ex.length + ' Übungen erledigt' + (together ? ' – zusammen mit ' + them() + ', zählt als „Wir“' : '') + '.</div>' +
+      fDate('date', 'Datum', tISO(), 'required') + fText('place', 'Wo wart ihr?', places[0] || '', 'Evo', 'required id="spPlace"') +
+      (places.length ? '<div class="row" style="gap:8px;flex-wrap:wrap">' + places.map(p => '<button type="button" class="chip" data-a="fillPlace" data-v="' + esc(p) + '">' + esc(p) + '</button>').join('') + '</div>' : ''),
+      async (f) => {
+        if (!f.place.trim()) return false;
+        const at = Date.now(), prs = [];
+        for (const x of done) {
+          const r = T.rows[x.id], key = exKey(x.name);
+          for (const [w, v] of [[S.who, r.me], [other(), r.pa]]) {
+            if (!v) continue;
+            const wt = v.weight === '' || v.weight == null ? '' : num(v.weight), prev = Math.max(0, ...logsOf(w, key).map(l => Number(l.weight) || 0));
+            if (wt && prev && wt > prev) prs.push(NAME[w] + ': ' + x.name);
+            await store.add('trainlog', { who: w, key, name: x.name, date: f.date, sets: v.sets === '' ? '' : Number(v.sets) || v.sets, reps: String(v.reps || ''), weight: wt, together, at, by: S.who });
+          }
+        }
+        await store.add('sport', { col: together ? 'b' : S.who, date: f.date, place: f.place.trim(), by: S.who });
+        S.ui.train = null; render();
+        toast(prs.length ? '🏆 Neuer Bestwert – ' + prs.join(', ') : 'Training gespeichert 💪');
+      });
+  },
   spHelp() { S.ui.spHelp = !S.ui.spHelp; render(); },
   spEdit() { set('spEdit', !S.ui.spEdit); },
   addSport() {
@@ -798,7 +1047,14 @@ const ACT = {
     else store.setDoc('settings', { spConf: conf });
   },
   diaryEdit() { set('diaryEdit', true); },
-  randRecipe() { const r = S.d.recipes; if (r.length) set('recipe', r[Math.floor(Math.random() * r.length)].id); },
+  randRecipe() { const rf = S.ui.rFilter || 'all', r = S.d.recipes.filter(x => rMatch(x, rf)); if (!r.length) return toast(rf === 'fav' ? 'Noch keine Favoriten – tipp auf das Herz bei einem Rezept' : 'Kein Rezept passt zu diesem Filter'); let p = r[Math.floor(Math.random() * r.length)]; if (r.length > 1 && p.id === S.ui.recipe) p = r.find(x => x.id !== S.ui.recipe); set('recipe', p.id); },
+  rFilter(v) { set('rFilter', v); },
+  rFav(id) { const r = S.d.recipes.find(x => x.id === id); if (r) store.update('recipes', id, { fav: !r.fav }); },
+  async seedRecipes() { const { RECIPES } = await import('./seed.js'); const have = new Set(S.d.recipes.map(r => (r.title || '').toLowerCase())); let n = 0; for (const r of RECIPES) { if (have.has(r.title.toLowerCase())) continue; await store.add('recipes', Object.assign({ by: S.who, fav: false, portions: 2 }, r)); n++; } await store.setDoc('settings', { seedR: true }); toast(n + ' Rezepte geladen'); },
+  async seedDates() { const { DATES } = await import('./seed.js'); const have = new Set(S.d.dates.map(r => (r.title || '').toLowerCase())); let n = 0; for (const d of DATES) { if (have.has(d.title.toLowerCase())) continue; await store.add('dates', Object.assign({ io: 'drinnen', free: false, book: false, season: '' }, d)); n++; } await store.setDoc('settings', { seedD: true }); S.ui.wheelIds = null; toast(n + ' Date-Ideen geladen'); },
+  dFilter(v) { const f = Object.assign({}, S.ui.dFilter || {}); f[v] = !f[v]; S.ui.wheelIds = null; S.ui.dateIdea = null; set('dFilter', f); },
+  wheelShuffle() { S.ui.wheelIds = null; render(); },
+  dList() { set('dList', !S.ui.dList); },
   toShop(id) {
     const r = S.d.recipes.find(x => x.id === id); if (!r) return;
     const lines = (r.ingredients || '').split('\n').map(x => x.trim()).filter(Boolean);
@@ -814,7 +1070,7 @@ const ACT = {
       () => store.remove('shop', id));
   },
   spinWheel() {
-    const wds = S.d.dates.filter(x => !x.done).slice(0, 16), n = wds.length; if (n < 2 || S.ui.spinning) return;
+    const wds = wheelIdeas(), n = wds.length; if (n < 2 || S.ui.spinning) return;
     const i = Math.floor(Math.random() * n), seg = 360 / n;
     // Segment i liegt (von oben im Uhrzeigersinn) bei i*seg … (i+1)*seg; Mitte nach oben drehen
     const target = 360 - (i * seg + seg / 2) + (Math.random() - 0.5) * seg * 0.6;
@@ -824,7 +1080,7 @@ const ACT = {
     const w = $('#wheel'); if (w) { w.style.transition = 'transform 4.2s cubic-bezier(.17,.67,.21,1)'; w.style.transform = 'rotate(' + rot + 'deg)'; }
     setTimeout(() => { S.ui.spinning = false; set('dateIdea', wds[i].id); }, 4400);
   },
-  dateDone(id) { store.update('dates', id, { done: true, doneAt: tISO() }); set('dateIdea', null); },
+  dateDone(id) { store.update('dates', id, { done: true, doneAt: tISO() }); S.ui.wheelIds = null; set('dateIdea', null); },
   goalStep(_, el) {
     const id = el.dataset.id, g = S.d.goals.find(x => x.id === id); if (!g) return;
     const dir = Number(el.dataset.v) || 1, step = Number(g.step) || 1, v = Math.max(0, Math.round(((Number(g.current) || 0) + dir * step) * 100) / 100);
@@ -842,15 +1098,21 @@ const ACT = {
   },
   editRecipe(id) {
     const x = id ? S.d.recipes.find(t => t.id === id) : null;
-    openSheet(x ? 'Rezept' : 'Neues Rezept', fText('title', 'Name', x && x.title, 'Pasta mit Tomatensoße', 'required') + fText('info', 'Kurzinfo', x && x.info, '20 Min · einfach') + fArea('ingredients', 'Zutaten (eine pro Zeile)', x && x.ingredients, 'Nudeln\nTomaten\nKnoblauch') + fArea('steps', 'Zubereitung', x && x.steps, ''),
-      (f) => { const d = { title: f.title.trim(), info: f.info.trim(), ingredients: f.ingredients, steps: f.steps }; return x ? store.update('recipes', x.id, d) : store.add('recipes', Object.assign(d, { by: S.who })); },
+    openSheet(x ? 'Rezept' : 'Neues Rezept', fText('title', 'Name', x && x.title, 'Pasta mit Tomatensoße', 'required') +
+      '<div class="row" style="gap:10px"><div style="flex:1.4">' + fSel('cat', 'Art', x ? x.cat || '' : '', [['', '–'], ['veggie', 'Vegetarisch'], ['fleisch', 'Mit Fleisch']]) + '</div><label class="field" style="flex:1">Minuten<input name="min" inputmode="numeric" value="' + esc(x && x.min ? x.min : '') + '" placeholder="20"></label></div>' +
+      '<label class="row" style="gap:10px;font-size:15px;font-weight:600"><input type="checkbox" name="fav" style="width:22px;height:22px;accent-color:var(--acc)"' + (x && x.fav ? ' checked' : '') + '> Favorit ❤️</label>' +
+      fText('info', 'Notiz (optional)', x && x.info, 'z. B. mit Feta noch besser') + fArea('ingredients', 'Zutaten für 2 (eine pro Zeile)', x && x.ingredients, 'Nudeln\nTomaten\nKnoblauch') + fArea('steps', 'Zubereitung', x && x.steps, ''),
+      (f) => { const d = { title: f.title.trim(), cat: f.cat || '', min: parseInt(f.min, 10) || '', fav: !!f.fav, info: f.info.trim(), ingredients: f.ingredients, steps: f.steps }; return x ? store.update('recipes', x.id, d) : store.add('recipes', Object.assign(d, { by: S.who })); },
       x ? () => store.remove('recipes', x.id) : null);
   },
   randDate() { const r = S.d.dates; if (r.length) set('dateIdea', r[Math.floor(Math.random() * r.length)].id); },
   editDate(id) {
     const x = id ? S.d.dates.find(t => t.id === id) : null;
-    openSheet(x ? 'Date-Idee' : 'Neue Date-Idee', fText('title', 'Idee', x && x.title, 'Picknick im Park', 'required') + fText('desc', 'Details', x && x.desc, 'Decke, Snacks, Musik'),
-      (f) => { const d = { title: f.title.trim(), desc: f.desc.trim() }; return x ? store.update('dates', x.id, d) : store.add('dates', d); }, x ? () => store.remove('dates', x.id) : null);
+    const ck = (n, l, on) => '<label class="row" style="gap:10px;font-size:15px;font-weight:600"><input type="checkbox" name="' + n + '" style="width:22px;height:22px;accent-color:var(--acc)"' + (on ? ' checked' : '') + '> ' + l + '</label>';
+    openSheet(x ? 'Date-Idee' : 'Neue Date-Idee', fText('title', 'Idee', x && x.title, 'Picknick im Park', 'required') + fText('desc', 'Details', x && x.desc, 'Decke, Snacks, Musik') +
+      '<div class="row" style="gap:10px"><div style="flex:1">' + fSel('io', 'Wo?', x ? x.io || 'drinnen' : 'draussen', [['draussen', 'Draußen'], ['drinnen', 'Drinnen'], ['zuhause', 'Zuhause']]) + '</div><div style="flex:1">' + fSel('season', 'Jahreszeit', x ? x.season || '' : '', [['', 'Immer'], ['winter', 'Winter'], ['fruehling', 'Frühling'], ['sommer', 'Sommer']]) + '</div></div>' +
+      ck('free', 'Kostenlos', x && x.free) + ck('book', 'Vorher buchen', x && x.book) + (x && x.done ? ck('done', 'Schon gemacht', true) : ''),
+      (f) => { const d = { title: f.title.trim(), desc: f.desc.trim(), io: f.io, season: f.season, free: !!f.free, book: !!f.book }; if (x && x.done) d.done = !!f.done; S.ui.wheelIds = null; return x ? store.update('dates', x.id, d) : store.add('dates', d); }, x ? () => store.remove('dates', x.id) : null);
   },
   editNote(id) {
     const x = id ? S.d.notes.find(t => t.id === id) : null;
@@ -946,6 +1208,7 @@ document.addEventListener('submit', async (e) => {
   if (k === 'diary') { await store.set('diary', tISO(), { g: data.g || '', h: data.h || '', l: data.l || '', at: Date.now() }, { priv: true }); S.ui.diaryEdit = false; render(); }
 });
 document.addEventListener('input', (e) => {
+  if (e.target.dataset && e.target.dataset.tr && S.ui.train) { const [id, w, f] = e.target.dataset.tr.split('|'); const r = S.ui.train.rows[id]; if (r && r[w]) r[w][f] = e.target.value; }
   if (e.target.dataset && e.target.dataset.keep === 'msg') { const c = $('#msgCount'); if (c) c.textContent = e.target.value.length + ' / 120 Zeichen'; }
 });
 document.addEventListener('change', (e) => {
@@ -954,6 +1217,25 @@ document.addEventListener('change', (e) => {
   if (el.dataset && el.dataset.setting) store.setDoc('settings', { [el.dataset.setting]: el.value });
   if (el.dataset && el.dataset.goodies) { const all = Object.assign({}, S.settings.goodieList || {}); all[el.dataset.goodies] = el.value.split('\n').map(x => x.trim().slice(0, 40)).filter(Boolean); store.setDoc('settings', { goodieList: all }); }
   if (el.dataset && el.dataset.goodie) { const n = Object.assign({}, S.settings.goodieNames || {}); n[el.dataset.goodie] = el.value.trim() || 'Goodie'; store.setDoc('settings', { goodieNames: n }); }
+});
+
+// Fotos zur Übungs-Ausführung (≤ 500 KB pro Bild)
+async function shrinkImage(file, maxPx, maxLen) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  let max = maxPx, q = 0.8, data = '';
+  for (let k = 0; k < 8; k++) {
+    const sc = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    data = c.toDataURL('image/jpeg', q); if (data.length <= maxLen) break;
+    q = Math.max(0.5, q - 0.1); if (q === 0.5) max = Math.round(max * 0.8);
+  }
+  return data;
+}
+$('#exPhotoInput').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []); e.target.value = ''; const ex = S.ui.exPhotoFor; if (!files.length || !ex) return;
+  let ok = 0;
+  for (const f of files) { try { await store.add('exphotos', { ex, owner: S.who, data: await shrinkImage(f, 1000, 500000), at: Date.now() + ok }); ok++; } catch (x) { console.warn(x); } }
+  toast(ok ? ok + (ok === 1 ? ' Foto' : ' Fotos') + ' hinzugefügt' : 'Fotos konnten nicht geladen werden');
 });
 
 // Foto der Woche: verkleinern und als JPEG-Text speichern (≤ 900 KB)

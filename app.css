@@ -208,3 +208,44 @@ input,textarea,select{font-family:inherit;font-size:16px;color:var(--ink)}
 .ingr em{font-size:13px;font-style:normal}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:#2A2422;color:#fff;padding:12px 18px;border-radius:14px;font-size:15px;font-weight:700;opacity:0;transition:all .3s;z-index:100;max-width:85vw;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+/* Kochbuch */
+.rcard{padding:14px 16px}
+.rmain{flex:1;min-width:0;background:none;border:none;padding:0;text-align:left}
+.heart{flex:none;width:40px;height:40px;border-radius:20px;border:1px solid var(--line,#DCCFBF);background:#fff;font-size:20px;line-height:1;color:var(--acc);padding:0}
+.heart.on{background:var(--acc-soft);border-color:var(--acc)}
+/* Trainingsplan */
+.mini{width:32px;height:32px;border-radius:10px;border:1px solid var(--line,#DCCFBF);background:#fff;font-size:15px;font-weight:800;color:var(--ink);padding:0}
+.mini:disabled{opacity:.3}
+.exrow{display:flex;align-items:center;gap:8px;border-top:1px solid var(--soft-line,#EFE7DC);margin-top:10px;padding-top:10px}
+.exmain{flex:1;min-width:0;display:flex;align-items:center;gap:12px;background:none;border:none;padding:0;text-align:left}
+.exmain img,.exnum{width:44px;height:44px;flex:none;border-radius:10px;object-fit:cover}
+.exnum{display:flex;align-items:center;justify-content:center;background:var(--acc-soft);color:var(--acc-txt);font-weight:800}
+.exgal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.exph{position:relative;display:block}
+.exph>button:first-child{display:block;width:100%;padding:0;border:none;background:none}
+.exph img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px}
+.exdel{position:absolute;top:6px;right:6px;width:28px;height:28px;border-radius:14px;border:none;background:rgba(42,36,34,.7);color:#fff;font-size:18px;line-height:1;padding:0}
+.lightbox{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:20px}
+.lightbox img{max-width:100%;max-height:100%;border-radius:10px}
+.tcard{padding:14px}
+.tcard.done{border-color:#BFD9C6;background:#F4FAF5}
+.cbig{width:34px;height:34px;flex:none;border-radius:10px;border:2px solid var(--line,#DCCFBF);background:#fff;display:flex;align-items:center;justify-content:center;color:#fff;padding:0}
+.cbig.on{background:#2E5E45;border-color:#2E5E45}
+.trow{display:flex;align-items:flex-end;gap:8px;margin-top:10px}
+.tw{width:48px;flex:none;font-size:13px;font-weight:800;padding-bottom:12px}
+.tin{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:11px;font-weight:700;color:var(--muted)}
+.tin input{width:100%;min-width:0;font-size:17px;font-weight:700;text-align:center;border:1px solid #DCCFBF;border-radius:10px;padding:8px 4px;min-height:42px;background:#FBF7F1;color:var(--ink)}
+
+/* Schnee */
+.flk{position:absolute;top:-30px;display:block;animation-name:flakeFall;animation-timing-function:linear;animation-iteration-count:infinite;will-change:transform}
+.flk-in{display:block;animation-name:flakeSway;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}
+@keyframes flakeFall{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(0,calc(100vh + 60px),0)}}
+@keyframes flakeSway{0%{transform:translateX(-12px) rotate(0)}100%{transform:translateX(12px) rotate(120deg)}}
+.particles .flk,.door .flk,.hero .flk{animation-name:flakeFallSm}
+@keyframes flakeFallSm{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(0,480px,0)}}
+#fx .layer.short{animation:fadeOut 3s ease 11s forwards}
+/* Adventstür */
+.door .box img.front{will-change:transform;backface-visibility:hidden;-webkit-backface-visibility:hidden;transition:transform .9s cubic-bezier(.3,.7,.3,1)}
+.door .box{transform:translateZ(0)}
+.dnum{display:flex;align-items:center;justify-content:center;width:30px;height:30px;margin:8px auto 0;border-radius:15px;background:#C4243B;color:#fff;font-size:15px;font-weight:800;box-shadow:0 1px 3px rgba(42,36,34,.3)}
+.poem.hide{display:none}
