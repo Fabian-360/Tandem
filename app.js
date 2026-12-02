@@ -80,8 +80,18 @@ function startSession(who) {
       if (n === 'photos') { if (!arr.length && !photosLive && S.d.photos.length) { setTimeout(() => { if (!photosLive) { photosLive = true; S.d.photos = arr; pcache.put('photos', arr); render(); } }, 5000); return; } photosLive = true; clearTimeout(pcT); pcT = setTimeout(() => pcache.put('photos', arr), 1500); }
       S.d[n] = arr; render();
     }));
-    ['diary', 'notes', 'wishes', 'pexpenses'].forEach(n => store.watch(n, (arr) => { S.d[n] = arr; render(); }, { priv: true }));
-    store.watchDoc('settings', (doc) => { S.settings = doc || {}; render(); startFx(); });
+    ['notes', 'wishes', 'pexpenses'].forEach(n => store.watch(n, (arr) => { S.d[n] = arr; render(); }, { priv: true }));
+    // Tagebuch liegt nur auf diesem Gerät. Alte Einträge aus Firebase werden einmal hergeholt und dort gelöscht.
+    S.d.diary = diaryLoad();
+    store.watch('diary', async (arr) => {
+      if (!arr.length) return;
+      const loc = diaryLoad(), have = new Set(loc.map(e => e.id));
+      arr.forEach(e => { if (!have.has(e.id)) loc.push(e); });
+      if (!diarySave(loc)) return; // nur löschen, wenn lokal sicher gespeichert
+      S.d.diary = loc; render();
+      for (const e of arr) { try { await store.remove('diary', e.id, { priv: true }); } catch (x) { console.warn(x); } }
+    }, { priv: true });
+    store.watchDoc('settings', (doc) => { S.settings = doc || {}; render(); startFx(); migrateDateCats(); });
     store.watchDoc('photo', (doc) => { S.photo = doc; render(); });
     setTimeout(cleanupMessages, 3000);
   }
@@ -487,12 +497,23 @@ function initDrum(cv) {
 function shade(hex, p) { const n = parseInt(hex.slice(1), 16), f = (c) => Math.max(0, Math.min(255, Math.round(c + c * p))); return 'rgb(' + f(n >> 16) + ',' + f((n >> 8) & 255) + ',' + f(n & 255) + ')'; }
 
 
+// Startpaket-Ideen, die mit einer älteren Version geladen wurden, bekommen einmalig die neuen Kategorien
+let dcMig = false;
+async function migrateDateCats() {
+  if (dcMig || !S.settings.seedD || S.settings.dateCatsV2) return; dcMig = true;
+  setTimeout(async () => {
+    const { DATES } = await import('./seed.js'); const map = {}; DATES.forEach(d => { map[d.title.toLowerCase()] = d.io; });
+    for (const x of S.d.dates) { const io = map[(x.title || '').toLowerCase()]; if (io && io !== x.io) await store.update('dates', x.id, { io }); }
+    await store.setDoc('settings', { dateCatsV2: true });
+  }, 2500);
+}
+
 // ---------------------------------------------------------------- Date-Roulette
 // Kessel (Foto) bleibt stehen, das Rad dreht sich, die Kugel läuft gegenläufig und fällt in ein Fach.
 const R_POCKETS = 37;
 function spinRoulette() {
   const box = document.querySelector('.roul'); if (!box || box.__run) return;
-  const pool = S.d.dates.filter(x => !x.done && dateMatch(x)); if (!pool.length) return;
+  const pool = S.d.dates.filter(x => !x.done && dateMatch(x)); if (!pool.length) return toast('Keine Idee passt zu diesen Filtern');
   const pick = pool[Math.floor(Math.random() * pool.length)], col = DCOL[pick.io] || DCOL.drinnen;
   const rad = box.querySelector('.rad'), ball = box.querySelector('.rball'), glow = box.querySelector('.glow');
   const size = box.clientWidth, k = size / 490; // Maße beziehen sich auf das Originalbild (Ausschnitt 490 px um die Radmitte)
@@ -595,9 +616,10 @@ function viewDates() {
     const wds = S.d.dates.filter(x => !x.done && dateMatch(x));
     const dot = (k) => DCOL[k] ? '<i class="cdot" style="background:' + DCOL[k] + '"></i>' : k === 'free' ? '<i class="cdot free"></i>' : '';
     h += '<div class="card" style="padding:16px"><div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px">' + D_FILTERS.map(d => '<button class="chip' + (f[d[0]] ? ' on' : '') + '" data-a="dFilter" data-v="' + d[0] + '">' + dot(d[0]) + d[1] + '</button>').join('') + '</div>';
-    if (wds.length >= 2) h += keepHTML('roul', '<div class="roul"><img class="kessel" src="' + A('roulette-kessel.jpg') + '" alt=""><div class="rad"><img src="' + A('roulette-rad.jpg') + '" alt=""><span class="glow"></span></div><span class="rball"></span></div>') + '<button class="btn" style="margin-top:12px" data-a="spinRoulette">Drehen</button><div class="small muted" style="text-align:center;margin-top:8px">' + wds.length + ' passende Ideen · Grafik: Freepik</div>';
-    else if (wds.length === 1) h += '<div class="small muted">Nur eine Idee passt zu den Filtern: <b>' + esc(wds[0].title) + '</b></div>';
-    else h += '<div class="small muted">Keine Idee passt zu diesen Filtern.</div>';
+    // Das Roulette bleibt immer stehen – auch wenn nur eine oder keine Idee zu den Filtern passt
+    h += keepHTML('roul', '<div class="roul"><img class="kessel" src="' + A('roulette-kessel.jpg') + '" alt=""><div class="rad"><img src="' + A('roulette-rad.jpg') + '" alt=""><span class="glow"></span></div><span class="rball"></span></div>') +
+      '<button class="btn" style="margin-top:12px' + (wds.length ? '' : ';opacity:.45') + '" data-a="spinRoulette">Drehen</button><div class="small muted" style="text-align:center;margin-top:8px">' +
+      (wds.length ? wds.length + (wds.length === 1 ? ' passende Idee' : ' passende Ideen') : 'Keine Idee passt zu diesen Filtern – nimm einen Filter weg') + ' · Grafik: Freepik</div>';
     h += '</div>';
   }
   if (pick) h += '<div class="datecard" style="border-color:' + (DCOL[pick.io] || DCOL.drinnen) + '"><div class="kicker" style="color:var(--ink)">Wie wär\'s mit</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + esc(pick.title) + '</div><div style="font-size:14px;margin-top:2px">' + esc(pick.desc || '') + '</div><div class="small muted" style="margin-top:4px">' + esc(dTags(pick)) + '</div><button class="btn small" style="margin-top:12px" data-a="dateDone" data-id="' + pick.id + '">Haben wir gemacht ✓</button></div>';
@@ -991,7 +1013,18 @@ function openBook(nr, onClosed) {
 }
 
 // ---------------------------------------------------------------- Tagebuch
+// Gespeichert nur im Speicher dieses Geräts (nicht in Firebase)
+const diaryKey = () => 'tandem-tagebuch-' + (S.who || 'x');
+function diaryLoad() { try { const a = JSON.parse(localStorage.getItem(diaryKey()) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function diarySave(arr) { try { localStorage.setItem(diaryKey(), JSON.stringify(arr)); return true; } catch (e) { alert('Das Tagebuch konnte auf diesem Gerät nicht gespeichert werden.'); return false; } }
+async function diaryExport() {
+  const name = 'tandem-tagebuch-' + tISO() + '.json', blob = new Blob([JSON.stringify({ app: 'Tandem', who: S.who, exported: new Date().toISOString(), entries: S.d.diary }, null, 1)], { type: 'application/json' });
+  const file = new File([blob], name, { type: 'application/json' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Tagebuch-Sicherung' }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
 function viewDiary() {
+  S.d.diary = diaryLoad();
   const t = tISO(), todayE = S.d.diary.find(e => e.id === t), past = S.d.diary.filter(e => e.id !== t).sort((a, b) => a.id < b.id ? 1 : -1);
   let h = '<div class="stack"><div class="leather"><div><div class="fell" style="font-size:30px">Tagebuch</div><div class="fell" style="font-style:italic;font-size:15px;opacity:.85;margin-top:2px">von ' + me() + ' · nur du kannst es lesen</div></div></div>';
   if (!todayE || S.ui.diaryEdit) {
@@ -1004,6 +1037,7 @@ function viewDiary() {
   } else {
     h += '<div style="background:var(--acc-soft);border:2px solid var(--acc);border-radius:18px;padding:16px"><div class="kicker" style="color:var(--ink)">Heute erledigt</div>' + diaryLines(todayE) + '<div class="row" style="justify-content:space-between;margin-top:8px"><span class="small muted">Morgen kannst du wieder schreiben.</span><button class="chip" data-a="diaryEdit">Ändern</button></div></div>';
   }
+  h += '<div class="card" style="padding:14px 16px"><div style="font-size:15px;font-weight:800">🔒 Nur auf diesem Handy gespeichert</div><div class="small muted" style="margin:4px 0 10px;line-height:1.45">Dein Tagebuch liegt nicht im Internet. Wenn du Tandem vom Home-Bildschirm löschst oder das Handy wechselst, ist es weg – sichere es deshalb ab und zu.</div><div class="row" style="gap:8px;flex-wrap:wrap"><button class="chip" data-a="diaryExport">Sicherung exportieren</button><button class="chip" data-a="diaryImport">Sicherung einlesen</button></div>' + '</div>';
   h += '<div style="font-size:18px;font-weight:800;margin-top:8px">Frühere Tage</div>';
   h += past.length ? past.map(e => '<div class="paper"><div style="font-size:13px;color:var(--acc-txt);font-family:Manrope,sans-serif;font-weight:700">' + L.fmtLong(L.parseISO(e.id)) + '</div>' + diaryLines(e) + '</div>').join('') : '<div class="empty">Hier erscheinen deine früheren Einträge.</div>';
   return h + '</div>';
@@ -1205,6 +1239,8 @@ const ACT = {
     else store.setDoc('settings', { spConf: conf });
   },
   diaryEdit() { set('diaryEdit', true); },
+  diaryExport() { diaryExport(); },
+  diaryImport() { $('#diaryInput').click(); },
   randRecipe() { const rf = S.ui.rFilter || 'all', r = S.d.recipes.filter(x => rMatch(x, rf)); if (!r.length) return toast(rf === 'fav' ? 'Noch keine Favoriten – tipp auf das Herz bei einem Rezept' : 'Kein Rezept passt zu diesem Filter'); let p = r[Math.floor(Math.random() * r.length)]; if (r.length > 1 && p.id === S.ui.recipe) p = r.find(x => x.id !== S.ui.recipe); set('recipe', p.id); },
   rFilter(v) { set('rFilter', v); },
   rFav(id) { const r = S.d.recipes.find(x => x.id === id); if (r) store.update('recipes', id, { fav: !r.fav }); },
@@ -1372,7 +1408,7 @@ document.addEventListener('submit', async (e) => {
   if (k === 'shopAdd') { const v = (data.t || '').trim(); if (!v) return; f.querySelector('input').value = ''; await store.add('shop', { title: v, who: S.who, done: false, at: Date.now(), cat: guessAisle(v) }); f.querySelector('input').focus(); }
   if (k === 'packAdd') { const v = (data.t || '').trim(); if (!v) return; const tr = S.d.trips.find(x => x.id === f.dataset.id); f.querySelector('input').value = ''; await store.update('trips', tr.id, { pack: (tr.pack || []).concat([{ t: v, done: false }]) }); }
   if (k === 'msg') { const v = (data.text || '').trim().slice(0, 120); const tm = L.iso(L.addDays(today(), 1)); if (v) await store.set('messages', S.who + '_' + tm, { from: S.who, forDate: tm, text: v, reaction: null }); else await store.remove('messages', S.who + '_' + tm).catch(() => {}); S.ui.msgOpen = false; render(); }
-  if (k === 'diary') { await store.set('diary', tISO(), { g: data.g || '', h: data.h || '', l: data.l || '', at: Date.now() }, { priv: true }); S.ui.diaryEdit = false; render(); }
+  if (k === 'diary') { const arr = diaryLoad().filter(e => e.id !== tISO()); arr.push({ id: tISO(), g: data.g || '', h: data.h || '', l: data.l || '', at: Date.now() }); if (diarySave(arr)) { S.d.diary = arr; S.ui.diaryEdit = false; render(); } }
 });
 document.addEventListener('input', (e) => {
   if (e.target.dataset && e.target.dataset.tr && S.ui.train) { const [id, w, f] = e.target.dataset.tr.split('|'); const r = S.ui.train.rows[id]; if (r && r[w]) r[w][f] = e.target.value; }
@@ -1398,6 +1434,16 @@ async function shrinkImage(file, maxPx, maxLen) {
   }
   return data;
 }
+$('#diaryInput').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text()), inc = Array.isArray(j) ? j : j.entries;
+    if (!Array.isArray(inc)) throw new Error('Format');
+    const loc = diaryLoad(), have = new Set(loc.map(x => x.id)); let n = 0;
+    inc.forEach(x => { if (x && x.id && !have.has(x.id)) { loc.push({ id: x.id, g: x.g || '', h: x.h || '', l: x.l || '', at: x.at || 0 }); n++; } });
+    if (diarySave(loc)) { S.d.diary = loc; render(); toast(n ? n + ' Einträge eingelesen' : 'Alle Einträge waren schon da'); }
+  } catch (x) { alert('Diese Datei ist keine Tandem-Tagebuch-Sicherung.'); }
+});
 $('#exPhotoInput').addEventListener('change', async (e) => {
   const files = Array.from(e.target.files || []); e.target.value = ''; const ex = S.ui.exPhotoFor; if (!files.length || !ex) return;
   let ok = 0;
