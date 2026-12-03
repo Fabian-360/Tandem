@@ -19,7 +19,7 @@ const DAYIMG = {
   martin: ['d-martin', 'St. Martin'], silvester: ['d-silvester', 'Silvester']
 };
 const ICON = {
-  check: '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7.5l2.5 2.5L11 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7.5l2.5 2.5L11 4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   heart: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
   smile: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14c1 1.5 2.2 2.2 3.5 2.2s2.5-.7 3.5-2.2M9 9.5h.01M15 9.5h.01"/></svg>',
   star: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6z"/></svg>',
@@ -136,7 +136,7 @@ function placeKept(root) {
     if (k === 'door') { c.node.classList.toggle('open', !!S.ui.doorOpen); }
     if (k === 'fest' && c.node.querySelector('canvas.snowcv')) requestAnimationFrame(() => initSnow(c.node));
     if (k === 'fest' && c.node.querySelector('canvas.dustcv')) requestAnimationFrame(() => initDust(c.node));
-    if (k === 'roul') { const b = c.node; if (b.__b == null) requestAnimationFrame(() => { const sz = b.clientWidth, a = (35 - 90) * Math.PI / 180, r = 188 * sz / 490; b.querySelector('.rball').style.transform = 'translate(' + (sz / 2 + r * Math.cos(a)).toFixed(1) + 'px,' + (sz / 2 + r * Math.sin(a)).toFixed(1) + 'px)'; b.__b = 35; }); }
+    if (k === 'roul') { const b = c.node; if (!b.__st) requestAnimationFrame(() => rlInit(b)); }
     if (k === 'drum') { const cv = c.node.querySelector('canvas'); if (cv && !cv.__drum) requestAnimationFrame(() => initDrum(cv)); }
     if (k === 'frame') { const im = c.node.querySelectorAll('img.sl'); im.forEach((x, i) => x.classList.toggle('on', i === S.slide % im.length)); }
   });
@@ -539,6 +539,7 @@ function bokehSprite(size) {
   gr.addColorStop(0, 'rgba(255,255,255,.22)'); gr.addColorStop(.72, 'rgba(255,255,255,.18)'); gr.addColorStop(.9, 'rgba(255,255,255,.28)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.beginPath(); g.arc(c, c, size, 0, 7); g.fill(); return cv;
 }
+const SCROLL = { t: 0 }; addEventListener('scroll', () => { SCROLL.t = performance.now(); }, { passive: true, capture: true });
 function initSnow(card) {
   if (card.__snow) return card.__snow.resume();
   const cv = card.querySelector('canvas.snowcv'); if (!cv) return;
@@ -561,6 +562,9 @@ function initSnow(card) {
     ? (x) => (0.45 + 1.1 * Math.exp(-Math.pow(x / (W * 0.13), 2)) + 1.1 * Math.exp(-Math.pow((W - x) / (W * 0.13), 2))) * wav(x)
     : (x) => (0.35 + 0.75 * Math.exp(-Math.pow((x - W * (0.42 + 0.2 * Math.sin(ph1))) / (W * 0.33), 2))) * wav(x);
   const landed = [], disp = new Float32Array(nb), extra = new Float32Array(nb); // extra: geschobener Haufen vor der Schaufel
+  // weicher Schneeball als fertiges Bild (statt bei jedem Bild neu zu berechnen) und eigene Ebene für den Hügel
+  const LUMP = document.createElement('canvas'); LUMP.width = LUMP.height = 32; { const g = LUMP.getContext('2d'), gr = g.createRadialGradient(11, 10, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.75, 'rgba(250,252,255,.95)'); gr.addColorStop(1, 'rgba(225,233,243,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); }
+  const HC = document.createElement('canvas'); HC.width = cv.width; HC.height = cv.height; const hctx = HC.getContext('2d'); hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const hAt = (x) => disp[Math.max(0, Math.min(nb - 1, Math.round(x / BIN)))], hTarget = (x) => hill[Math.max(0, Math.min(nb - 1, Math.round(x / BIN)))];
   const S0 = { flakes: [], t0: 0, last: 0, raf: 0, running: false, done: false, acc: 0 };
   const wind = (t) => 0.18 * Math.sin(t * 0.00021) + 0.11 * Math.sin(t * 0.00053 + 1.3) + 0.06 * Math.sin(t * 0.0011 + 2.1);
@@ -579,7 +583,7 @@ function initSnow(card) {
     // glätten: Schnee rutscht leicht seitlich ab
     for (let k = 0; k < 10; k++) for (let i = 1; i < nb - 1; i++) { const m = (hill[i - 1] + hill[i + 1]) / 2; if (hill[i] - m > 0.05) { const ex = (hill[i] - m - 0.05) * 0.3; hill[i] -= ex * 2; hill[i - 1] += ex; hill[i + 1] += ex; } }
   }
-  function drawHill() {
+  function drawHill(ctx) {
     const D = (i) => disp[i] + extra[i];
     let mx = 0; for (let i = 0; i < nb; i++) mx = Math.max(mx, D(i)); if (mx < 0.3) return;
     const sm = new Float32Array(nb);
@@ -605,8 +609,7 @@ function initSnow(card) {
     for (let x = 0; x < W; x += 2.5) {
       const i = Math.round(x / BIN), hh = sm[Math.min(nb - 1, i)]; if (hh < 0.8) continue;
       const r = (1.3 + rnd(x * 3.1 + 7) * 2.1) * Math.min(1, hh / 5), cx = x + (rnd(x * 1.7) - .5) * 2, cy = top(Math.min(nb - 1, i)) + r * 0.55;
-      const g2 = ctx.createRadialGradient(cx - r * .3, cy - r * .35, 0, cx, cy, r); g2.addColorStop(0, 'rgba(255,255,255,1)'); g2.addColorStop(.75, 'rgba(250,252,255,.95)'); g2.addColorStop(1, 'rgba(225,233,243,.0)');
-      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+      ctx.drawImage(LUMP, cx - r, cy - r, r * 2, r * 2);
     }
     // Glitzer auf den Kuppen
     for (let i = 2; i < nb - 2; i += 3) { if (sm[i] < 2.5 || rnd(i * 7 + 3) < .82) continue; const b = .55 + rnd(i) * .45; ctx.fillStyle = 'rgba(255,255,255,' + b.toFixed(2) + ')'; const x = i * BIN, y = top(i) + 1 + rnd(i + 2) * 3; ctx.fillRect(x, y, 1.1, 1.1); if (b > .9) { ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.fillRect(x - 1.5, y + .2, 4, .6); ctx.fillRect(x + .25, y - 1.3, .6, 3.6); } }
@@ -717,6 +720,7 @@ function initSnow(card) {
   function frame(now) {
     if (!card.isConnected || document.hidden || S0.vis === false) { S0.running = false; S0.pausedAt = S0.last; return; }
     if (!S0.t0) { S0.t0 = now; S0.last = now; }
+    if (now - SCROLL.t < 180) { S0.last = now; S0.raf = requestAnimationFrame(frame); return; } // während des Scrollens nichts zeichnen
     const t = now - S0.t0, dt = Math.min(48, now - S0.last) / 16.7; S0.last = now;
     // Neue Flocken nur in den ersten 14 Sekunden (langsam ein- und ausblenden)
     const rate = Math.min(1, t / 2500); // schneit dauerhaft, solange das Festbild zu sehen ist
@@ -739,7 +743,8 @@ function initSnow(card) {
     }
     ctx.globalAlpha = 1;
     for (let i = 0; i < nb; i++) disp[i] += (hill[i] - disp[i]) * Math.min(1, 0.012 * dt); // Schnee wächst langsam und gleichmäßig
-    drawHill();
+    if (santa.on || now - (S0.hillAt || 0) > 110) { hctx.clearRect(0, 0, W, H); drawHill(hctx); S0.hillAt = now; }
+    ctx.drawImage(HC, 0, 0, W, H);
     santaMaybe(now, t);
     if (santa.on) { const bl = santaStep(dt); santaPile(bl); santaDraw(santa.x, santa.ph, { lean: santa.lean, pause: santa.pause > performance.now(), get mouth() { return santa.mouth; }, set mouth(v) { santa.mouth = v; } }); santaLip(bl); santaPuffs(); }
     
@@ -749,7 +754,7 @@ function initSnow(card) {
   if (reduce) {
     for (let i = 0; i < 700; i++) land({ x: Math.random() * W, z: 0.7 + Math.random() * 0.3 }); disp.set(hill);
     for (let i = 0; i < 26; i++) S0.flakes.push(spawn(i % 3 ? 'far' : 'mid', Math.random() * H * 0.85));
-    ctx.clearRect(0, 0, W, H); S0.flakes.forEach(f => { const s = f.img.width / dpr; ctx.globalAlpha = f.a; ctx.drawImage(f.img, f.x - s / 2, f.y - s / 2, s, s); }); ctx.globalAlpha = 1; drawHill();
+    ctx.clearRect(0, 0, W, H); S0.flakes.forEach(f => { const s = f.img.width / dpr; ctx.globalAlpha = f.a; ctx.drawImage(f.img, f.x - s / 2, f.y - s / 2, s, s); }); ctx.globalAlpha = 1; drawHill(ctx);
     card.__snow = { resume() {} }; return card.__snow;
   }
   const api = { resume() { if (S0.running || S0.done || !card.isConnected) return; S0.running = true; S0.raf = requestAnimationFrame((n) => { if (S0.t0 && S0.pausedAt) { S0.t0 += n - S0.pausedAt; S0.last = n; } frame(n); }); } };
@@ -811,35 +816,137 @@ function initDust(card) {
 // ---------------------------------------------------------------- Date-Roulette
 // Kessel (Foto) bleibt stehen, das Rad dreht sich, die Kugel läuft gegenläufig und fällt in ein Fach.
 const R_POCKETS = 37;
+// ---- Roulette: Physik der Kugel (Maße in Pixeln des 1220er Kessel-Bildes)
+const RL = { N: 37, PW: 360 / 37, TRACK: 508, DIA: 480, ROT: 424, NUM: 368, POCK: 280 };
+function rlSim(st0, rnd01) {
+  // st0: { A } Rotorwinkel zu Beginn. Gibt eine Funktion zurück, die den Zustand bis Zeit t (s) vorrechnet.
+  const dt = 1 / 480, s = { t: 0, A: st0.A, wr: 250, phi: 135, wb: 0, r: RL.TRACK, vr: 0, z: 110, vz: 0, phase: 'track', hit: {}, last: null, hops: 0, lock: null, pk: null };
+  const WMAX = -540;
+  function step() {
+    const t = s.t;
+    if (t > 1.5) s.wr = Math.max(30, s.wr - 26 * dt);
+    s.A += s.wr * dt;
+    if (s.phase === 'track') {
+      if (t < 0.45) s.wb = 0;
+      else if (t < 0.95) { const u = (t - 0.45) / 0.5; s.wb = WMAX * (1 - (1 - u) * (1 - u)); }
+      else { s.wb *= 1 - 0.16 * dt; s.wb += 14 * dt; if (Math.abs(s.wb) < 250) s.phase = 'fall'; }
+    } else if (s.phase === 'fall') {
+      s.wb *= 1 - 0.35 * dt; s.vr += -380 * dt; s.r += s.vr * dt;
+      const k = Math.round(s.phi / 45);
+      if (s.z <= 0 && Math.abs(s.r - RL.DIA) < 9 && Math.abs(s.phi - 45 * k) < 5 && !s.hit[k]) { s.hit[k] = 1; s.vz = 230 + rnd01() * 60; s.wb *= 0.62; s.vr *= -0.25; }
+      if (s.r <= RL.ROT + 2) s.phase = 'rotor';
+    } else if (s.phase === 'rotor') {
+      let rel = s.wb - s.wr;
+      s.vr += (s.r > RL.POCK ? -420 : 0) * dt; s.vr *= 1 - 3 * dt;
+      s.r = Math.max(RL.POCK, s.r + s.vr * dt); if (s.r <= RL.POCK) s.vr = 0;
+      const psi = ((s.phi - s.A) % 360 + 360) % 360, pk = Math.floor(psi / RL.PW);
+      if (s.z <= 0 && s.r < RL.NUM + 30) {
+        if (s.last != null && pk !== s.last) {
+          if (Math.abs(rel) > 45) { s.hops++; s.vz = Math.max(60, 260 / Math.pow(s.hops, 0.6)) * (0.7 + 0.5 * rnd01()); rel *= 0.5 + 0.1 * rnd01(); }
+          else rel *= 0.25;
+        }
+        s.last = pk; rel *= 1 - 1.6 * dt;
+      }
+      s.wb = rel + s.wr;
+      if (s.z <= 0 && Math.abs(rel) < 14 && s.r <= RL.POCK + 1 && s.hops >= 2) {
+        s.phase = 'lock'; s.pk = pk; const c = (pk + 0.5) * RL.PW; s.lock = { psi0: psi, d: (c - psi) * rel < 0 ? 0 : c - psi, t0: t };
+      }
+    } else if (s.phase === 'lock') {
+      const u = Math.min(1, (t - s.lock.t0) / 0.35); s.phi = s.A + s.lock.psi0 + s.lock.d * (1 - Math.pow(1 - u, 3)); s.wb = s.wr;
+    }
+    if (s.phase !== 'lock') s.phi += s.wb * dt;
+    if (s.z > 0 || s.vz > 0) { s.vz -= 1600 * dt; s.z += s.vz * dt; if (s.z < 0) { s.z = 0; s.vz = -s.vz > 80 ? -s.vz * 0.28 : 0; } }
+    s.t += dt;
+  }
+  return { s, until(t) { while (s.t < t) step(); return s; }, settle() { let n = 0; while (s.phase !== 'lock' && n++ < 20 * 480) step(); this.until(s.t + 0.4); return s; } };
+}
+// Embleme der Kategorien (goldene Linien)
+const EMB = {
+  draussen: '<circle cx="33" cy="15" r="5"/><path d="M18 40V30M18 30l-9 0 9-11-6 0 6-9 6 9-6 0 9 11z"/><path d="M6 40h36"/>',
+  drinnen: '<path d="M24 8c3 4 4 6 4 9a4 4 0 0 1-8 0c0-3 1-5 4-9z"/><path d="M19 22h10v18H19z"/><path d="M14 40h20"/>',
+  kreativ: '<path d="M34 8l6 6-17 17-6-6z"/><path d="M17 25c-4 0-7 3-7 7 0 3-2 5-4 6 6 2 14 0 15-6"/>',
+  jahreszeit: '<path d="M24 6v36M8.4 15l31.2 18M8.4 33l31.2-18"/><path d="M20 9l4 4 4-4M20 39l4-4 4 4M7 20l5-1-1-5M41 28l-5 1 1 5M7 28l5 1-1 5M41 20l-5-1 1-5"/>',
+  zuhause: '<path d="M8 22L24 9l16 13"/><path d="M12 19v21h24V19"/><path d="M24 35s-6-4-6-8a3 3 0 0 1 6-1 3 3 0 0 1 6 1c0 4-6 8-6 8z"/>'
+};
+function rlCardFront(pick) {
+  const cat = (DCATS.find(c => c[0] === (pick.io || 'drinnen')) || DCATS[1]), col = DCOL[pick.io] || DCOL.drinnen;
+  return '<div class="pin"><svg viewBox="0 0 48 48" class="emb"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f3d98b"/><stop offset=".5" stop-color="#b8892f"/><stop offset="1" stop-color="#e9c66b"/></linearGradient></defs><g fill="none" stroke="url(#gg)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">' + (EMB[cat[0]] || EMB.drinnen) + '</g></svg>' +
+    '<div class="rlcat" style="color:' + col + '">' + esc(cat[1]) + '</div><div class="ptit fell">' + esc(pick.title) + '</div>' + (pick.desc ? '<div class="pdesc">' + esc(pick.desc) + '</div>' : '') + '</div>';
+}
+function rlInit(box) {
+  if (box.__st) return;
+  const wh = box.querySelector('.rwheel'), size = wh.clientWidth; if (!size) return;
+  const k = size / 1220, ball = box.querySelector('.rball'), sh = box.querySelector('.rshadow'), d = 33 * k * 1.1;
+  [ball, sh].forEach(e => { e.style.width = e.style.height = d.toFixed(1) + 'px'; e.style.margin = (-d / 2).toFixed(1) + 'px 0 0 ' + (-d / 2).toFixed(1) + 'px'; });
+  box.__st = { A: 0, phi: 0 + RL.PW / 2, r: RL.POCK, z: 0, k };
+  rlDraw(box, box.__st);
+  const pick = S.d.dates.find(x => x.id === S.ui.dateIdea), card = box.querySelector('.pcard');
+  if (pick && card) { card.querySelector('.rlfront').innerHTML = rlCardFront(pick); card.classList.add('shown'); card.style.transform = rlCardEnd(box); }
+  box.addEventListener('pointerdown', () => { if (box.__run) box.__skip = true; });
+}
+function rlDraw(box, s) {
+  const wh = box.querySelector('.rwheel'), size = wh.clientWidth, k = size / 1220, c = size / 2;
+  box.querySelector('.rad').style.transform = 'rotate(' + (s.A + RL.PW / 2).toFixed(2) + 'deg)';
+  const a = s.phi * Math.PI / 180, x = c + s.r * k * Math.sin(a), y = c - s.r * k * Math.cos(a), z = s.z || 0;
+  box.querySelector('.rball').style.transform = 'translate(' + x.toFixed(1) + 'px,' + (y - z * k * 0.25).toFixed(1) + 'px) scale(' + (1 + z / 260).toFixed(3) + ')';
+  const so = z * k * 0.45;
+  const shd = box.querySelector('.rshadow'); shd.style.transform = 'translate(' + (x + so).toFixed(1) + 'px,' + (y + so * 0.8 + 1).toFixed(1) + 'px) scale(' + (1 + z / 400).toFixed(3) + ')'; shd.style.opacity = (0.55 * (1 - Math.min(0.7, z / 300))).toFixed(2);
+}
+// Endlage der Karte: mittig über dem Rad
+function rlCardEnd(box) { const wh = box.querySelector('.rwheel'); return 'translate(' + (wh.offsetLeft + wh.clientWidth / 2).toFixed(1) + 'px,' + (wh.offsetTop + wh.clientHeight * 0.5).toFixed(1) + 'px) translate(-50%,-50%) translateZ(40px) rotateY(180deg)'; }
 function spinRoulette() {
   const box = document.querySelector('.roul'); if (!box || box.__run) return;
   const pool = S.d.dates.filter(x => !x.done && dateMatch(x)); if (!pool.length) return toast('Keine Idee passt zu diesen Filtern');
   const pick = pool[Math.floor(Math.random() * pool.length)], col = DCOL[pick.io] || DCOL.drinnen;
-  const rad = box.querySelector('.rad'), ball = box.querySelector('.rball'), glow = box.querySelector('.glow');
-  const size = box.clientWidth, k = size / 490; // Maße beziehen sich auf das Originalbild (Ausschnitt 490 px um die Radmitte)
-  const rTrack = 188 * k, rPocket = 124 * k, c0 = size / 2;
-  box.__run = true; glow.classList.remove('on');
+  rlInit(box); if (!box.__st) return;
+  const glow = box.querySelector('.glow'), card = box.querySelector('.pcard'), ball = box.querySelector('.rball');
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  box.__run = true; box.__skip = false; glow.classList.remove('on');
   if (S.ui.dateIdea) { S.ui.dateIdea = null; const dc = document.querySelector('.datecard'); if (dc) dc.remove(); }
-  const T = 5200, td = 3900, w0 = box.__w || 0, W = w0 + 360 * 3 + Math.random() * 360;
-  const pk = Math.floor(Math.random() * R_POCKETS), phi = pk * 360 / R_POCKETS; // Winkel des Fachs relativ zum Rad (0 = oben)
-  const ew = (t) => 1 - Math.pow(1 - Math.min(1, t / T), 3), wAt = (t) => w0 + (W - w0) * ew(t);
-  const b0 = box.__b == null ? 90 : box.__b, bTarget = wAt(td) + phi - 360 * 6; // gegen den Uhrzeigersinn, landet genau im Fach
-  const eb = (u) => 1 - Math.pow(1 - u, 2.2);
-  glow.style.background = 'conic-gradient(from ' + (phi - 360 / R_POCKETS / 2) + 'deg, ' + col + ' 0deg ' + (360 / R_POCKETS) + 'deg, transparent ' + (360 / R_POCKETS) + 'deg)';
-  const place = (ang, r) => { const a = (ang - 90) * Math.PI / 180; ball.style.transform = 'translate(' + (c0 + r * Math.cos(a)).toFixed(1) + 'px,' + (c0 + r * Math.sin(a)).toFixed(1) + 'px)'; };
-  const t0 = performance.now();
-  const step = (now) => {
-    const t = now - t0, w = wAt(t); rad.style.transform = 'rotate(' + w.toFixed(2) + 'deg)';
-    let ba, br;
-    if (t < td) { const u = t / td; ba = b0 + (bTarget - b0) * eb(u); const drop = Math.max(0, (u - 0.72) / 0.28); br = rTrack - (rTrack - rPocket) * drop + Math.abs(Math.sin(drop * Math.PI * 3)) * 7 * k * (1 - drop); }
-    else { ba = w + phi; br = rPocket; }
-    place(ba, br); box.__b = ba;
-    if (t < T) return requestAnimationFrame(step);
-    box.__w = W % 360; box.__b = (W + phi) % 360; rad.style.transform = 'rotate(' + box.__w + 'deg)'; place(box.__b, rPocket);
-    glow.classList.add('on'); box.__run = false;
-    setTimeout(() => { set('dateIdea', pick.id); setTimeout(() => { const c = document.querySelector('.datecard'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 80); }, 500);
+  // alte Karte weg
+  card.getAnimations().forEach(a => a.cancel()); card.classList.remove('shown'); card.style.transform = ''; card.style.opacity = '0';
+  card.querySelector('.rlfront').innerHTML = rlCardFront(pick);
+  const A0 = box.__st.A % 360, sim = rlSim({ A: A0 }, Math.random);
+  const finish = () => {
+    const s = sim.s; box.__st = { A: s.A, phi: s.phi, r: s.r, z: 0 }; rlDraw(box, box.__st);
+    glow.style.background = 'conic-gradient(from ' + (s.pk * RL.PW - RL.PW / 2).toFixed(2) + 'deg, ' + col + ' 0deg ' + RL.PW.toFixed(2) + 'deg, transparent ' + RL.PW.toFixed(2) + 'deg)';
+    glow.classList.add('on');
+    rlDeal(box, card, reduce || box.__skip, () => { box.__run = false; set('dateIdea', pick.id); setTimeout(() => { const c = document.querySelector('.datecard'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 80); });
   };
-  requestAnimationFrame(step);
+  if (reduce) { sim.settle(); return finish(); }
+  // Kugel aus der Tasche nehmen: kurz ausblenden, dann wird sie eingesetzt
+  ball.style.opacity = '0'; box.querySelector('.rshadow').style.opacity = '0';
+  const t0 = performance.now();
+  const frame = (now) => {
+    const t = (now - t0) / 1000;
+    if (box.__skip) { sim.settle(); ball.style.opacity = '1'; return finish(); }
+    const s = sim.until(t); ball.style.opacity = Math.min(1, t / 0.25).toFixed(2);
+    rlDraw(box, s);
+    if (s.phase === 'lock' && t - s.lock.t0 > 0.6) return finish();
+    if (t > 14) { sim.settle(); return finish(); }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+// Karte aus dem Schuh ziehen, zur Mitte bringen und umdrehen
+function rlDeal(box, card, quick, done) {
+  const shoe = box.querySelector('.rshoe'), sw = shoe.clientWidth, sh = shoe.clientHeight;
+  const ox = shoe.offsetLeft + sw * 0.86, oy = shoe.offsetTop + sh * 0.5; // Ausgabe des Schuhs
+  const cw = card.offsetWidth, s0 = (sh * 0.62) / cw; // Karte liegt quer im Schuh
+  const end = rlCardEnd(box);
+  card.style.opacity = '1'; card.classList.add('shown');
+  if (quick) { card.style.transform = end; card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 }); return setTimeout(done, 350); }
+  const p = (x, y, rot, sc, ry) => 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) translate(-50%,-50%) translateZ(40px) rotate(' + rot + 'deg) scale(' + sc.toFixed(3) + ') rotateY(' + ry + 'deg)';
+  const wh = box.querySelector('.rwheel'), ex = wh.offsetLeft + wh.clientWidth / 2, ey = wh.offsetTop + wh.clientHeight * 0.5;
+  const an = card.animate([
+    { transform: p(ox - cw * s0 * 0.6, oy, -90, s0, 0), opacity: 0, offset: 0 },
+    { transform: p(ox - cw * s0 * 0.3, oy, -90, s0, 0), opacity: 1, offset: 0.12 },
+    { transform: p(ox + cw * s0 * 0.75, oy, -90, s0, 0), offset: 0.38, easing: 'cubic-bezier(.3,.0,.2,1)' },
+    { transform: p((ox + ex) / 2, (oy + ey) / 2 - 10, -40, (s0 + 1) / 2 * 1.08, 0), offset: 0.62 },
+    { transform: p(ex, ey, 0, 1.06, 0), offset: 0.78, easing: 'cubic-bezier(.4,0,.2,1)' },
+    { transform: p(ex, ey, 0, 1, 180), offset: 1 }
+  ], { duration: 2300, easing: 'linear', fill: 'forwards' });
+  an.onfinish = () => { card.style.transform = end; an.cancel(); done(); };
 }
 
 // ---------------------------------------------------------------- Date-Glücksrad
@@ -917,9 +1024,10 @@ function viewDates() {
     const dot = (k) => DCOL[k] ? '<i class="cdot" style="background:' + DCOL[k] + '"></i>' : k === 'free' ? '<i class="cdot free"></i>' : '';
     h += '<div class="card" style="padding:16px"><div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px">' + D_FILTERS.map(d => '<button class="chip' + (f[d[0]] ? ' on' : '') + '" data-a="dFilter" data-v="' + d[0] + '">' + dot(d[0]) + d[1] + '</button>').join('') + '</div>';
     // Das Roulette bleibt immer stehen – auch wenn nur eine oder keine Idee zu den Filtern passt
-    h += keepHTML('roul', '<div class="roul"><img class="kessel" src="' + A('roulette-kessel.jpg') + '" alt=""><div class="rad"><img src="' + A('roulette-rad.jpg') + '" alt=""><span class="glow"></span></div><span class="rball"></span></div>') +
+    h += keepHTML('roul', '<div class="roul"><div class="rwheel"><img class="kessel" src="' + A('rl-kessel.webp') + '" alt=""><div class="rad"><img src="' + A('rl-rotor.webp') + '" alt=""><span class="glow"></span></div><span class="rshadow"></span><span class="rball"></span></div>' +
+      '<div class="rshoe"><img src="' + A('rl-schuh.webp') + '" alt=""></div><div class="pcard"><div class="pf rlback"><img src="' + A('rl-karte.webp') + '" alt=""></div><div class="pf rlfront"></div></div></div>') +
       '<button class="btn" style="margin-top:12px' + (wds.length ? '' : ';opacity:.45') + '" data-a="spinRoulette">Drehen</button><div class="small muted" style="text-align:center;margin-top:8px">' +
-      (wds.length ? wds.length + (wds.length === 1 ? ' passende Idee' : ' passende Ideen') : 'Keine Idee passt zu diesen Filtern – nimm einen Filter weg') + ' · Grafik: Freepik</div>';
+      (wds.length ? wds.length + (wds.length === 1 ? ' passende Idee' : ' passende Ideen') : 'Keine Idee passt zu diesen Filtern – nimm einen Filter weg') + '</div>';
     h += '</div>';
   }
   if (pick) h += '<div class="datecard" style="border-color:' + (DCOL[pick.io] || DCOL.drinnen) + '"><div class="kicker" style="color:var(--ink)">Wie wär\'s mit</div><div style="font-size:22px;font-weight:800;margin-top:4px">' + esc(pick.title) + '</div><div style="font-size:14px;margin-top:2px">' + esc(pick.desc || '') + '</div><div class="small muted" style="margin-top:4px">' + esc(dTags(pick)) + '</div><button class="btn small" style="margin-top:12px" data-a="dateDone" data-id="' + pick.id + '">Haben wir gemacht ✓</button></div>';
