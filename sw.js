@@ -1,6 +1,6 @@
 // Tandem Service Worker – speichert die App für die Offline-Nutzung.
 // Nach Änderungen an der App die Versionsnummer erhöhen.
-const VERSION = 'tandem-v23';
+const VERSION = 'tandem-v24';
 const FILES = [
   './',
   'advent.jpg',
@@ -53,6 +53,8 @@ const FILES = [
   'seite-r.jpg',
   'roulette-kessel.jpg',
   'roulette-rad.jpg',
+  'heiligabend.jpg',
+  'santa-walk.webp',
   'firebase-config.js',
   'logic.js',
   'store.js',

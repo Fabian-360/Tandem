@@ -134,6 +134,8 @@ function placeKept(root) {
     if (!c.node) { const t = document.createElement('template'); t.innerHTML = c.html.trim(); c.node = t.content.firstElementChild; }
     ph.replaceWith(c.node);
     if (k === 'door') { c.node.classList.toggle('open', !!S.ui.doorOpen); }
+    if (k === 'fest' && c.node.querySelector('canvas.snowcv')) requestAnimationFrame(() => initSnow(c.node));
+    if (k === 'fest' && c.node.querySelector('canvas.dustcv')) requestAnimationFrame(() => initDust(c.node));
     if (k === 'roul') { const b = c.node; if (b.__b == null) requestAnimationFrame(() => { const sz = b.clientWidth, a = (35 - 90) * Math.PI / 180, r = 188 * sz / 490; b.querySelector('.rball').style.transform = 'translate(' + (sz / 2 + r * Math.cos(a)).toFixed(1) + 'px,' + (sz / 2 + r * Math.sin(a)).toFixed(1) + 'px)'; b.__b = 35; }); }
     if (k === 'drum') { const cv = c.node.querySelector('canvas'); if (cv && !cv.__drum) requestAnimationFrame(() => initDrum(cv)); }
     if (k === 'frame') { const im = c.node.querySelectorAll('img.sl'); im.forEach((x, i) => x.classList.toggle('on', i === S.slide % im.length)); }
@@ -194,8 +196,8 @@ function computeTheme() {
   }
   if (occ === 'xmas') {
     const yr = d.getFullYear(), n = togetherD ? yr - togetherD.getFullYear() + ((togetherD.getMonth() === 11 && togetherD.getDate() > 24) ? 0 : 1) : 0;
-    return { occ, img: 'weihnachten', kicker: D === 24 ? 'Heiligabend' : D + '. Dezember', title: 'Frohe Weihnachten', sub: 'Schöne Feiertage',
-      extra: n > 0 ? 'Euer ' + n + '. Weihnachten zusammen' : '', door: D === 24 ? 24 : 0, lit: 4, fx: 'lights', parts: 'snow' };
+    return { occ, img: D === 24 ? 'heiligabend' : 'weihnachten', pos: D === 24 ? 'center 62%' : undefined, kicker: D === 24 ? 'Heiligabend' : D + '. Dezember', title: 'Frohe Weihnachten', sub: 'Schöne Feiertage',
+      extra: n > 0 ? 'Euer ' + n + '. Weihnachten zusammen' : '', door: D === 24 ? 24 : 0, lit: 4, fx: D === 24 ? '' : 'snow', parts: D === 24 ? 'gold' : 'snow' };
   }
   if (occ === 'nikolaus') {
     return { occ, img: 'd-nikolaus', pos: 'center 30%', kicker: 'Nikolaus · 6. Dezember', title: 'Frohen Nikolaus', sub: 'Noch ' + (24 - D) + ' Tage bis Heiligabend', door: 6, lit: L.adventCount(d), fx: 'snow', parts: 'snow' };
@@ -240,7 +242,7 @@ function startFx() {
   const th = computeTheme(); fxStarted = true;
   if (!th || !th.fx) return;
   const fx = $('#fx'); let h = '';
-  if (th.fx === 'snow') h = snowHTML(40, 61, [4.5, 7.5], 7);
+  if (th.fx === 'snow') return introSnow(); // kurz über der ganzen App, danach nur im Festbild (initSnow)
   if (th.fx === 'flowers') { const c = ['#F2B8C2', '#FFFFFF', '#B9C8EC', '#F7D8E0', '#D7B4E8']; h = Array.from({ length: 16 }, (_, i) => { const w = 18 + Math.round(rnd(i + 101) * 20); return '<svg viewBox="0 0 40 40" width="' + w + '" height="' + w + '" style="position:absolute;left:-50px;top:' + Math.round(rnd(i + 111) * 70) + '%;--dx:' + (Math.round(window.innerWidth) + 100) + 'px;--dy:' + (Math.round(rnd(i + 131) * 260) - 60) + 'px;opacity:0;animation:drift ' + (5 + rnd(i + 141) * 3).toFixed(1) + 's ease-in-out ' + (rnd(i + 151) * 2.5).toFixed(1) + 's forwards"><g fill="' + c[i % 5] + '"><ellipse cx="20" cy="9" rx="6" ry="9"/><ellipse cx="20" cy="31" rx="6" ry="9"/><ellipse cx="9" cy="20" rx="9" ry="6"/><ellipse cx="31" cy="20" rx="9" ry="6"/></g><circle cx="20" cy="20" r="5" fill="#F3C64B"/></svg>'; }).join(''); }
   if (th.fx === 'balloons') { const c = ['#C4243B', '#F2B8C2', '#E8C468', '#B9C8EC', '#9CC5A1', '#D7B4E8']; h = Array.from({ length: 8 }, (_, i) => { const w = 46 + Math.round(rnd(i + 21) * 22); return '<button class="balloon" data-pop="1" aria-label="Ballon platzen lassen" style="left:' + Math.round(4 + rnd(i + 31) * 78) + '%;animation:rise ' + (6 + rnd(i + 41) * 3).toFixed(1) + 's ease-in ' + (rnd(i + 51) * 1.8).toFixed(1) + 's forwards"><svg viewBox="0 0 60 110" width="' + w + '" height="' + Math.round(w * 110 / 60) + '" aria-hidden="true"><path d="M30 72c-4 14 6 22 0 38" fill="none" stroke="#9A8F87" stroke-width="1.2"/><ellipse cx="30" cy="34" rx="26" ry="32" fill="' + c[i % 6] + '"/><path d="M26 66h8l-4 6z" fill="' + c[i % 6] + '"/><ellipse cx="21" cy="22" rx="6" ry="10" fill="#fff" opacity=".35"/></svg></button>'; }).join(''); }
   if (th.fx === 'lights') {
@@ -283,7 +285,7 @@ function viewStart() {
   const special = !!th || !!L.dayImageKey(d);
   let h = '<div class="stack">';
   if (th) {
-    h += keepHTML('fest', '<div class="festcard"><img src="' + A(th.img + '.jpg') + '" alt="" style="object-position:' + (th.pos || 'center') + '"><div class="particles">' + particlesHTML(th.parts) + '</div></div>');
+    h += keepHTML('fest', '<div class="festcard"><img src="' + A(th.img + '.jpg') + '" alt="" style="object-position:' + (th.pos || 'center') + '">' + (th.parts === 'snow' ? '<canvas class="snowcv" aria-hidden="true"></canvas>' : th.parts === 'gold' ? '<canvas class="dustcv" aria-hidden="true"></canvas>' : '<div class="particles">' + particlesHTML(th.parts) + '</div>') + '</div>');
     h += '<div style="padding:2px 4px 0"><div class="kicker">' + esc(th.kicker) + '</div><div class="ftitle">' + esc(th.title) + '</div><div class="fsub">' + esc(th.sub) + '</div>' +
       (th.extra ? '<div class="pill">' + esc(th.extra) + '</div>' : '') +
       (th.gift ? '<div><button class="chip" style="margin-top:12px" data-a="sub" data-v="notes">Zur Wunschliste ›</button></div>' : '') + '</div>';
@@ -318,7 +320,7 @@ function viewAdvent(th) {
   const lit = th.lit || 0, door = th.door, open = S.ui.doorOpen;
   let h = '<div class="adventrow"><div class="candles" aria-label="' + lit + ' von 4 Adventskerzen brennen">' +
     [1, 2, 3, 4].map(n => '<div class="candle"><img src="' + A(n <= lit ? 'kerze-an.jpg' : 'kerze-aus.jpg') + '" alt="" class="' + (n <= lit ? 'lit' : '') + '"><span class="num">' + n + '.</span></div>').join('') + '</div>' +
-    keepHTML('door', '<button class="door" data-a="door" aria-label="Türchen ' + door + ' öffnen oder schließen"><span class="box"><img src="' + A('tuer-innen.jpg') + '" alt=""><img class="front" src="' + A('tuer' + ((door - 1) % 3 + 1) + '.jpg') + '" alt=""><span class="snow">' + particlesHTML('snow', 8) + '</span></span><span class="dnum">' + door + '</span></button>') + '</div>';
+    keepHTML('door', '<button class="door" data-a="door" aria-label="Türchen ' + door + ' öffnen oder schließen"><span class="box"><img src="' + A('tuer-innen.jpg') + '" alt=""><img class="front" src="' + A('tuer' + ((door - 1) % 3 + 1) + '.jpg') + '" alt=""></span><span class="dnum">' + door + '</span></button>') + '</div>';
   // Das Gedicht erscheint in einem Buch, das sich über der Seite öffnet (openBook)
   return h;
 }
@@ -506,6 +508,304 @@ async function migrateDateCats() {
     for (const x of S.d.dates) { const io = map[(x.title || '').toLowerCase()]; if (io && io !== x.io) await store.update('dates', x.id, { io }); }
     await store.setDoc('settings', { dateCatsV2: true });
   }, 2500);
+}
+
+// ---------------------------------------------------------------- Schnee über dem Festbild
+// Ein Canvas liegt durchsichtig über dem Festbild. 14 Sekunden fällt Schnee in drei Tiefenebenen,
+// die vorderen Flocken bleiben unten liegen und bilden einen kleinen Schneehügel, der danach stehen bleibt.
+const SNOW = { dur: 14000 };
+function snowSprite(size, soft, seed) {
+  // weiche, leicht unregelmäßige Flocke aus mehreren überlagerten Verläufen
+  const pad = Math.ceil(size * (0.6 + soft)), n = Math.ceil(size * 2 + pad * 2), cv = document.createElement('canvas');
+  cv.width = cv.height = n; const g = cv.getContext('2d'), c = n / 2;
+  const parts = 3 + Math.floor(rnd(seed) * 3);
+  for (let i = 0; i < parts; i++) {
+    const a = rnd(seed + i * 3 + 1) * 6.28, d = size * 0.28 * rnd(seed + i * 3 + 2), r = size * (0.55 + 0.4 * rnd(seed + i * 3 + 3));
+    const x = c + Math.cos(a) * d, y = c + Math.sin(a) * d, gr = g.createRadialGradient(x, y, 0, x, y, r * (1 + soft));
+    gr.addColorStop(0, 'rgba(255,255,255,' + (0.95 / parts * 1.6).toFixed(3) + ')');
+    gr.addColorStop(Math.max(0.05, 0.55 - soft * 0.45), 'rgba(250,252,255,' + (0.7 / parts * 1.6).toFixed(3) + ')');
+    gr.addColorStop(1, 'rgba(240,246,255,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r * (1 + soft), 0, 7); g.fill();
+  }
+  // zarter, kühler Rand – damit die Flocke auch vor hellem Himmel sichtbar bleibt
+  g.globalCompositeOperation = 'destination-over';
+  const hal = g.createRadialGradient(c, c, size * 0.6, c, c, size * (1.25 + soft)); hal.addColorStop(0, 'rgba(95,115,140,.22)'); hal.addColorStop(1, 'rgba(95,115,140,0)');
+  g.fillStyle = hal; g.beginPath(); g.arc(c, c, size * (1.25 + soft), 0, 7); g.fill();
+  return cv;
+}
+function bokehSprite(size) {
+  const n = Math.ceil(size * 2.4), cv = document.createElement('canvas'); cv.width = cv.height = n; const g = cv.getContext('2d'), c = n / 2;
+  const gr = g.createRadialGradient(c, c, 0, c, c, size);
+  gr.addColorStop(0, 'rgba(255,255,255,.22)'); gr.addColorStop(.72, 'rgba(255,255,255,.18)'); gr.addColorStop(.9, 'rgba(255,255,255,.28)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(c, c, size, 0, 7); g.fill(); return cv;
+}
+function initSnow(card) {
+  if (card.__snow) return card.__snow.resume();
+  const cv = card.querySelector('canvas.snowcv'); if (!cv) return;
+  const W = card.clientWidth, H = card.clientHeight; if (!W || !H) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  { let taps = []; card.addEventListener('pointerdown', () => { const n = performance.now(); taps = taps.filter(t => n - t < 900); taps.push(n); if (taps.length >= 3) { taps = []; card.__callSanta = true; } }); }
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Sprites: hinten (klein, weich), Mitte (klar), vorne (groß, unscharf)
+  const sp = { far: [], mid: [], near: [] };
+  for (let i = 0; i < 6; i++) sp.far.push(snowSprite(1.1 + rnd(i + 900) * 1.2, 0.9, 900 + i * 13));
+  for (let i = 0; i < 8; i++) sp.mid.push(snowSprite(2 + rnd(i + 700) * 2.2, 0.35, 700 + i * 17));
+  for (let i = 0; i < 3; i++) sp.near.push(bokehSprite(9 + rnd(i + 500) * 7));
+  // Schneehügel als Höhenprofil
+  const BIN = 2, nb = Math.ceil(W / BIN) + 1, hill = new Float32Array(nb);
+  // Wo bleibt wie viel Schnee liegen? Leicht unregelmäßig, nie symmetrisch
+  const ph1 = Math.random() * 6.28, ph2 = Math.random() * 6.28, style = window.__hillStyle || 'mound';
+  const wav = (x) => 1 + 0.22 * Math.sin(x / W * 9.4 + ph1) + 0.14 * Math.sin(x / W * 23 + ph2);
+  const shape = style === 'sill'
+    ? (x) => (0.45 + 1.1 * Math.exp(-Math.pow(x / (W * 0.13), 2)) + 1.1 * Math.exp(-Math.pow((W - x) / (W * 0.13), 2))) * wav(x)
+    : (x) => (0.35 + 0.75 * Math.exp(-Math.pow((x - W * (0.42 + 0.2 * Math.sin(ph1))) / (W * 0.33), 2))) * wav(x);
+  const landed = [], disp = new Float32Array(nb), extra = new Float32Array(nb); // extra: geschobener Haufen vor der Schaufel
+  const hAt = (x) => disp[Math.max(0, Math.min(nb - 1, Math.round(x / BIN)))], hTarget = (x) => hill[Math.max(0, Math.min(nb - 1, Math.round(x / BIN)))];
+  const S0 = { flakes: [], t0: 0, last: 0, raf: 0, running: false, done: false, acc: 0 };
+  const wind = (t) => 0.18 * Math.sin(t * 0.00021) + 0.11 * Math.sin(t * 0.00053 + 1.3) + 0.06 * Math.sin(t * 0.0011 + 2.1);
+  function spawn(layer, yStart) {
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const z = layer === 'far' ? 0.35 + Math.random() * 0.2 : layer === 'mid' ? 0.7 + Math.random() * 0.3 : 1.6 + Math.random() * 0.6;
+    return { layer, img: pick(sp[layer]), x: Math.random() * (W + 40) - 20, y: yStart == null ? -20 - Math.random() * 30 : yStart,
+      vy: (layer === 'near' ? 1.5 : layer === 'mid' ? 1.15 : 0.95) * z + Math.random() * 0.2, z, ph: Math.random() * 6.28, fr: 0.0012 + Math.random() * 0.0018, amp: (0.15 + Math.random() * 0.35) * z,
+      a: layer === 'far' ? 0.45 + Math.random() * 0.25 : layer === 'mid' ? 0.75 + Math.random() * 0.25 : 0.7, tw: Math.random() < 0.18 ? 0.003 + Math.random() * 0.004 : 0 };
+  }
+  function land(f) {
+    if (f.img) landed.push({ img: f.img, x: f.x, y: H - hAt(f.x), a: f.a, t: performance.now() });
+    // Flocke bleibt liegen: kleine weiche Erhebung im Profil
+    const cx = f.x / BIN, wdt = (6 + f.z * 5) / BIN * 2, amt = (0.55 + f.z * 0.3) * shape(f.x) * Math.max(0, 1 - hTarget(f.x) / 26);
+    for (let i = Math.floor(cx - wdt * 2); i <= Math.ceil(cx + wdt * 2); i++) { if (i < 0 || i >= nb) continue; const d = (i - cx) / wdt; hill[i] += amt * Math.exp(-d * d); }
+    // glätten: Schnee rutscht leicht seitlich ab
+    for (let k = 0; k < 10; k++) for (let i = 1; i < nb - 1; i++) { const m = (hill[i - 1] + hill[i + 1]) / 2; if (hill[i] - m > 0.05) { const ex = (hill[i] - m - 0.05) * 0.3; hill[i] -= ex * 2; hill[i - 1] += ex; hill[i + 1] += ex; } }
+  }
+  function drawHill() {
+    const D = (i) => disp[i] + extra[i];
+    let mx = 0; for (let i = 0; i < nb; i++) mx = Math.max(mx, D(i)); if (mx < 0.3) return;
+    const sm = new Float32Array(nb);
+    for (let i = 0; i < nb; i++) { let a = 0, ws = 0; for (let j = -4; j <= 4; j++) { const w = 5 - Math.abs(j); a += D(Math.max(0, Math.min(nb - 1, i + j))) * w; ws += w; } sm[i] = a / ws; }
+    // am Haufen schärfer: steile Wand an der Schaufel bleibt sichtbar
+    for (let i = 0; i < nb; i++) if (extra[i] > 0.5 || (i + 1 < nb && extra[i + 1] > 0.5)) { let a = 0, ws = 0; for (let j = -1; j <= 1; j++) { const w = 2 - Math.abs(j); a += D(Math.max(0, Math.min(nb - 1, i + j))) * w; ws += w; } sm[i] = a / ws; }
+    const top = (i) => H - sm[i];
+    // ganz leichter Schatten auf dem Bild direkt über dem Schnee (Tiefe)
+    ctx.beginPath(); ctx.moveTo(0, H); for (let i = 0; i < nb; i++) ctx.lineTo(i * BIN, top(i) - 1.5); ctx.lineTo(W, H); ctx.closePath(); ctx.fillStyle = 'rgba(40,50,70,.10)'; ctx.fill();
+    // Grundkörper: oben fast weiß, nach unten kühler
+    ctx.beginPath(); ctx.moveTo(0, H); for (let i = 0; i < nb; i++) ctx.lineTo(i * BIN, top(i)); ctx.lineTo(W, H); ctx.closePath();
+    const gr = ctx.createLinearGradient(0, H - mx, 0, H); gr.addColorStop(0, 'rgba(255,255,255,.98)'); gr.addColorStop(0.6, 'rgba(242,246,251,.97)'); gr.addColorStop(1, 'rgba(208,220,234,.96)');
+    ctx.fillStyle = gr; ctx.fill();
+    // Licht von links oben: Hänge nach rechts unten bekommen einen kühlen Schatten
+    for (let i = 1; i < nb - 1; i++) {
+      const a0 = sm[Math.max(0, i - 4)], a1 = sm[Math.min(nb - 1, i + 4)], sl = (a0 - a1) / 8; if (sl <= 0.01 || sm[i] < 1.5) continue;
+      const hb = Math.min(sm[i] - 1, 7), g3 = ctx.createLinearGradient(0, top(i), 0, top(i) + hb); g3.addColorStop(0, 'rgba(140,165,195,' + Math.min(0.3, sl * 1.6).toFixed(3) + ')'); g3.addColorStop(1, 'rgba(140,165,195,0)');
+      ctx.fillStyle = g3; ctx.fillRect(i * BIN, top(i) + 1, BIN, hb);
+    }
+    // körnige Oberfläche
+    for (let i = 0; i < nb; i += 1) { const n = Math.floor(sm[i] / 2.2); for (let k = 0; k < n; k++) { const r1 = rnd(i * 31 + k * 7); if (r1 < .55) continue; ctx.fillStyle = r1 > .85 ? 'rgba(255,255,255,.9)' : 'rgba(150,170,195,.16)'; ctx.fillRect(i * BIN + rnd(i * 13 + k) * BIN, top(i) + 2 + rnd(i * 17 + k) * (sm[i] - 2), 1, 1); } }
+    // klumpige Oberkante aus kleinen weichen Schneeballen
+    for (let x = 0; x < W; x += 2.5) {
+      const i = Math.round(x / BIN), hh = sm[Math.min(nb - 1, i)]; if (hh < 0.8) continue;
+      const r = (1.3 + rnd(x * 3.1 + 7) * 2.1) * Math.min(1, hh / 5), cx = x + (rnd(x * 1.7) - .5) * 2, cy = top(Math.min(nb - 1, i)) + r * 0.55;
+      const g2 = ctx.createRadialGradient(cx - r * .3, cy - r * .35, 0, cx, cy, r); g2.addColorStop(0, 'rgba(255,255,255,1)'); g2.addColorStop(.75, 'rgba(250,252,255,.95)'); g2.addColorStop(1, 'rgba(225,233,243,.0)');
+      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+    }
+    // Glitzer auf den Kuppen
+    for (let i = 2; i < nb - 2; i += 3) { if (sm[i] < 2.5 || rnd(i * 7 + 3) < .82) continue; const b = .55 + rnd(i) * .45; ctx.fillStyle = 'rgba(255,255,255,' + b.toFixed(2) + ')'; const x = i * BIN, y = top(i) + 1 + rnd(i + 2) * 3; ctx.fillRect(x, y, 1.1, 1.1); if (b > .9) { ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.fillRect(x - 1.5, y + .2, 4, .6); ctx.fillRect(x + .25, y - 1.3, .6, 3.6); } }
+    // frisch gelandete Flocken liegen noch kurz sichtbar oben auf
+    const now = performance.now();
+    for (let k = landed.length - 1; k >= 0; k--) { const l = landed[k], age = (now - l.t) / 1400; if (age >= 1) { landed.splice(k, 1); continue; } const s = l.img.width / dpr; ctx.globalAlpha = l.a * (1 - age); ctx.drawImage(l.img, l.x - s / 2, l.y - s * .45, s, s); }
+    ctx.globalAlpha = 1;
+  }
+  // ---- Weihnachtsmann (Bild, als Gliederpuppe animiert): kommt ab und zu und schiebt den Schnee aus dem Bild
+  // Bild 365×320 px; Körper + zwei Stiefel, die um das Knie pendeln. Maße unten in Bildpixeln.
+  const SIMG = {}; if (window.__santaPuppet) ['body', 'boot-b', 'boot-f'].forEach(k => { const im = new Image(); im.src = A('santa-' + k + '.webp'); SIMG[k] = im; });
+  const DS = Math.max(0.3, Math.min(0.5, H * 0.31 / 320)); // Darstellungsgröße (ca. 30 % der Bildhöhe)
+  const SK = DS * 2.4; // Maßstab für Haufen und Atemwolken
+  const santa = { on: false, x: 0, ph: 0, pile: 0, last: 0, crumbs: [], puffs: [], rolls: [], lean: 0, pause: 0, paused: false, nextPuff: 0 };
+  // Lauf-Animation: 8 Phasen (Spritesheet 8 × 278×300)
+  const SW8 = new Image(); SW8.src = A('santa-walk.webp');
+  const DW = Math.max(0.36, Math.min(0.6, H * 0.36 / 300));
+  const PUP = () => !!window.__santaPuppet;
+  const S_BLADE = () => PUP() ? 358 * DS : 271 * DW, S_WIDTH = () => PUP() ? 365 * DS : 278 * DW;
+  function santaWalkDraw(x, ph, st8) {
+    if (!SW8.complete) return;
+    const g = ctx, fr = st8.pause ? 0 : Math.floor(((ph / (Math.PI * 2)) % 1) * 24), y = H - 2 - 296 * DW;
+    const sh = g.createRadialGradient(x + 140 * DW, H - 2, 4, x + 140 * DW, H - 2, 150 * DW); sh.addColorStop(0, 'rgba(40,40,60,.30)'); sh.addColorStop(1, 'rgba(40,40,60,0)');
+    g.fillStyle = sh; g.beginPath(); g.ellipse(x + 140 * DW, H - 2, 150 * DW, 9 * DW, 0, 0, 7); g.fill();
+    g.drawImage(SW8, fr * 278, 0, 278, 300, x, y, 278 * DW, 300 * DW);
+    st8.mouth = [x + 180 * DW, y + 92 * DW];
+  }
+  function santaDraw(x, ph, st8) {
+    if (!PUP()) return santaWalkDraw(x, ph, st8);
+    if (!SIMG.body.complete || !SIMG['boot-b'].complete || !SIMG['boot-f'].complete) return x + 360 * DS;
+    const g = ctx, walking = !st8.pause, sw = walking ? Math.sin(ph) : 0, bob = walking ? -Math.abs(Math.cos(ph)) * 4 : 0;
+    g.save(); g.translate(x, H - 1 - 318 * DS); g.scale(DS, DS);
+    // weicher Schatten im Schnee
+    const sh = g.createRadialGradient(170, 318, 10, 170, 318, 170); sh.addColorStop(0, 'rgba(40,40,60,.30)'); sh.addColorStop(1, 'rgba(40,40,60,0)'); g.fillStyle = sh; g.beginPath(); g.ellipse(170, 318, 175, 12, 0, 0, 7); g.fill();
+    // Stiefel pendeln gegengleich um das Knie (unter dem Mantelsaum)
+    const boot = (img, px, py, ang) => { g.save(); g.translate(px, py + bob); g.rotate(ang); g.translate(-px, -py); g.drawImage(img, 0, 0); g.restore(); };
+    boot(SIMG['boot-b'], 40, 237, sw * 0.24);
+    boot(SIMG['boot-f'], 189, 247, -sw * 0.24);
+    // Oberkörper mit Sack und Schaufel: wippt und lehnt sich leicht
+    g.save(); g.translate(200, 318); g.rotate(st8.lean + (walking ? Math.sin(ph * 2) * 0.012 : 0)); g.translate(-200, -318 + bob); g.drawImage(SIMG.body, 0, 0); g.restore();
+    g.restore();
+    st8.mouth = [x + 240 * DS, H - 1 - 318 * DS + (54 + bob) * DS];
+    return x + 358 * DS;
+  }
+  function santaStep(dt) {
+    const s = santa, now = performance.now();
+    // kurze Verschnaufpause in der Bildmitte
+    if (!s.paused && s.x > W * 0.42) { s.paused = true; s.pause = now + 1600; s.nextPuff = now + 250; }
+    const resting = s.pause > now;
+    // Schieben im Rhythmus der Schritte: bei jedem Schritt ein kleiner Schub
+    const surge = Math.sin(s.ph * 2 - 0.6), push = resting ? 0 : 0.5 * (1 + 0.6 * surge);
+    if (!resting) { s.x += push * dt; s.ph += 0.11 * dt; }
+    s.lean += ((resting ? -0.035 : 0) - s.lean) * 0.08 * dt;
+    // Atemwölkchen: beim Gehen jeden zweiten Schritt, in der Pause öfter
+    if (now > s.nextPuff && s.mouth) { s.puffs.push({ x: s.mouth[0], y: s.mouth[1], r: 2.2 * SK, a: .6, vx: 0.35 + Math.random() * .2, vy: -0.12 - Math.random() * .1 }); s.nextPuff = now + (resting ? 650 : 1300 + Math.random() * 500); }
+    const blade = s.x + S_BLADE();
+    // Schnee bis zur Schaufelkante wandert in den Haufen, dahinter bleibt eine dünne festgedrückte Schicht
+    const bi = Math.min(nb - 1, Math.floor(blade / BIN));
+    for (let i = 0; i <= bi; i++) { const cur = Math.max(disp[i], hill[i]); if (cur > 0.7) { s.pile += (cur - 0.6) * BIN; disp[i] = 0.6; hill[i] = 0.6; } }
+    // Haufenprofil: steile Wand an der Schaufel, nach vorn sanft auslaufend (volumentreu)
+    extra.fill(0);
+    let h = Math.sqrt(s.pile / BIN / 1.5), hmax = 46 * (PUP() ? DS * 0.8 : DW); let L = 3.2 * h;
+    if (h > hmax) { L = (s.pile / BIN) / (hmax * 0.47); h = hmax; }
+    s.ph8 = h; s.L8 = L;
+    if (h > 0.3) { const b0 = blade - 14; for (let i = Math.max(0, Math.floor(b0 / BIN)); i < nb; i++) { const u = Math.max(0, (i * BIN - b0) / L); if (u > 1) break; const f = (1 - u) * (1 - u) * (0.8 + 2.4 * u) / 1.05; extra[i] = h * Math.min(1, f); } }
+    // Schneespritzer beim Schub über die Haufenkuppe nach vorn
+    if (!resting && h > 3) {
+      const n = surge > 0.7 ? 0.9 * dt : 0.12 * dt;
+      if (Math.random() < n) for (let k = 0; k < 2 + Math.floor(Math.random() * 3); k++)
+        s.crumbs.push({ x: blade + 1 + Math.random() * h * 0.6, y: H - h * (0.85 + Math.random() * 0.2), vx: 0.5 + Math.random() * 0.9, vy: -0.5 - Math.random() * 0.9, r: 0.7 + Math.random() * 1.3, a: 1 });
+      // kleine Schneebrocken rollen vorne den Haufen hinunter
+      if (Math.random() < 0.05 * dt) s.rolls.push({ u: 0.1, r: 1.2 + Math.random() * 1.4, v: 0.008 + Math.random() * 0.006, a: 1 });
+    }
+    if (s.x > W + 40) { s.on = false; s.pile = 0; s.crumbs.length = 0; s.puffs.length = 0; s.rolls.length = 0; extra.fill(0); s.last = now; }
+    return blade;
+  }
+  function santaPile(blade) {
+    const s = santa;
+    for (let i = s.crumbs.length - 1; i >= 0; i--) { const c = s.crumbs[i]; c.x += c.vx; c.y += c.vy; c.vy += 0.12; c.a -= 0.02; const gy = H - hAt(c.x) - extra[Math.max(0, Math.min(nb - 1, Math.round(c.x / BIN)))]; if (c.a <= 0 || c.y > gy) { s.crumbs.splice(i, 1); continue; } ctx.fillStyle = 'rgba(255,255,255,' + c.a.toFixed(2) + ')'; ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, 7); ctx.fill(); }
+  }
+  // vorderer Rand des Haufens überdeckt die Schaufelkante (Schaufel steckt im Schnee) + rollende Brocken
+  function santaLip(blade) {
+    const s = santa, h = s.ph8 || 0; if (h < 1.5) return;
+    const lip = Math.min(h * 0.95, 30 * (PUP() ? DS * 0.8 : DW));
+    for (let k = 0; k < 9; k++) {
+      const t = k / 8, r = (1.6 + rnd(k * 9.1 + Math.floor(s.x / 6)) * 2.2) * Math.max(0.6, lip / 14);
+      const cx = blade - 5 + t * 11 + (rnd(k * 2.3) - .5) * 2, cy = H - lip * (0.1 + 0.75 * (1 - Math.abs(t - .55) * 1.3)) + r * 0.5;
+      const g2 = ctx.createRadialGradient(cx - r * .3, cy - r * .35, 0, cx, cy, r); g2.addColorStop(0, 'rgba(255,255,255,1)'); g2.addColorStop(.7, 'rgba(246,249,253,.96)'); g2.addColorStop(1, 'rgba(220,230,242,0)');
+      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+    }
+    for (let i = s.rolls.length - 1; i >= 0; i--) { const b = s.rolls[i]; b.u += b.v; b.v += 0.0006; if (b.u > 1) { s.rolls.splice(i, 1); continue; }
+      const x = blade + b.u * s.L8, f = 1 - b.u * b.u, y = H - hAt(x) - h * f * f - b.r * 0.7;
+      const g2 = ctx.createRadialGradient(x - b.r * .3, y - b.r * .35, 0, x, y, b.r); g2.addColorStop(0, '#fff'); g2.addColorStop(1, 'rgba(225,233,243,.2)'); ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(x, y, b.r, 0, 7); ctx.fill(); }
+  }
+  function santaPuffs() {
+    for (let i = santa.puffs.length - 1; i >= 0; i--) { const p = santa.puffs[i]; p.x += p.vx; p.y += p.vy; p.r += 0.06 * SK; p.a -= 0.008; if (p.a <= 0) { santa.puffs.splice(i, 1); continue; }
+      const g3 = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r); g3.addColorStop(0, 'rgba(255,255,255,' + (p.a * .9).toFixed(3) + ')'); g3.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); }
+  }
+  function santaMaybe(now, t) {
+    if (santa.on || reduce) return;
+    // dreimal schnell aufs Festbild tippen ruft ihn sofort (zum Anschauen)
+    if (card.__callSanta) { card.__callSanta = false; santa.on = true; santa.x = -S_WIDTH(); santa.ph = 0; santa.pile = 0; santa.paused = false; santa.pause = 0; santa.lean = 0; return; }
+    let vol = 0; for (let i = 0; i < nb; i++) vol += hill[i];
+    const full = vol / nb, since = now - (santa.last || S0.t0);
+    const force = window.__santaAt != null && t > window.__santaAt && !santa.last;
+    if (force || (full > 9 && since > 120000)) { santa.on = true; santa.x = -S_WIDTH(); santa.ph = 0; santa.pile = 0; santa.paused = false; santa.pause = 0; santa.lean = 0; }
+  }
+  function frame(now) {
+    if (!card.isConnected || document.hidden || S0.vis === false) { S0.running = false; S0.pausedAt = S0.last; return; }
+    if (!S0.t0) { S0.t0 = now; S0.last = now; }
+    const t = now - S0.t0, dt = Math.min(48, now - S0.last) / 16.7; S0.last = now;
+    // Neue Flocken nur in den ersten 14 Sekunden (langsam ein- und ausblenden)
+    const rate = Math.min(1, t / 2500); // schneit dauerhaft, solange das Festbild zu sehen ist
+    S0.acc += rate * dt * 0.8;
+    while (S0.acc >= 1) { S0.acc -= 1; const r = Math.random(); S0.flakes.push(spawn(r < 0.5 ? 'far' : r < 0.985 ? 'mid' : 'near')); }
+    ctx.clearRect(0, 0, W, H);
+    const wv = wind(t);
+    const order = ['far', 'mid', 'near'];
+    for (const L of order) for (let i = S0.flakes.length - 1; i >= 0; i--) {
+      const f = S0.flakes[i]; if (f.layer !== L) continue;
+      f.ph += f.fr * 16.7 * dt;
+      f.x += (wv * f.z * 1.6 + Math.sin(f.ph) * f.amp) * dt; f.y += f.vy * dt;
+      const ground = H - hAt(f.x) - (f.layer === 'mid' ? 1 : 0);
+      if (f.layer === 'mid' && f.y >= ground) { land(f); S0.flakes.splice(i, 1); continue; }
+      if (f.layer === 'far' && f.y > H * 0.94) f.a -= 0.04 * dt; // ferne Flocken verschwinden im Hintergrund
+      if (f.y > H + 40 || f.a <= 0 || f.x < -60 || f.x > W + 60) { S0.flakes.splice(i, 1); continue; }
+      const tw = f.tw ? 0.75 + 0.25 * Math.sin(t * f.tw + f.ph) : 1;
+      ctx.globalAlpha = Math.max(0, Math.min(1, f.a * tw)); const s = f.img.width / dpr;
+      ctx.drawImage(f.img, f.x - s / 2, f.y - s / 2, s, s);
+    }
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < nb; i++) disp[i] += (hill[i] - disp[i]) * Math.min(1, 0.012 * dt); // Schnee wächst langsam und gleichmäßig
+    drawHill();
+    santaMaybe(now, t);
+    if (santa.on) { const bl = santaStep(dt); santaPile(bl); santaDraw(santa.x, santa.ph, { lean: santa.lean, pause: santa.pause > performance.now(), get mouth() { return santa.mouth; }, set mouth(v) { santa.mouth = v; } }); santaLip(bl); santaPuffs(); }
+    
+    S0.raf = requestAnimationFrame(frame);
+  }
+  // Bei „Bewegung reduzieren“: nur ein ruhiges Standbild mit Hügel und einigen Flocken
+  if (reduce) {
+    for (let i = 0; i < 700; i++) land({ x: Math.random() * W, z: 0.7 + Math.random() * 0.3 }); disp.set(hill);
+    for (let i = 0; i < 26; i++) S0.flakes.push(spawn(i % 3 ? 'far' : 'mid', Math.random() * H * 0.85));
+    ctx.clearRect(0, 0, W, H); S0.flakes.forEach(f => { const s = f.img.width / dpr; ctx.globalAlpha = f.a; ctx.drawImage(f.img, f.x - s / 2, f.y - s / 2, s, s); }); ctx.globalAlpha = 1; drawHill();
+    card.__snow = { resume() {} }; return card.__snow;
+  }
+  const api = { resume() { if (S0.running || S0.done || !card.isConnected) return; S0.running = true; S0.raf = requestAnimationFrame((n) => { if (S0.t0 && S0.pausedAt) { S0.t0 += n - S0.pausedAt; S0.last = n; } frame(n); }); } };
+  card.__snow = api; S0.running = true; S0.raf = requestAnimationFrame(frame);
+  // nicht sichtbar (weggescrollt) -> pausieren
+  try { new IntersectionObserver((en) => { S0.vis = en[0].isIntersecting; if (S0.vis) api.resume(); }, { threshold: 0.02 }).observe(card); } catch (e) {}
+  return api;
+}
+// Beim Öffnen: ein paar Sekunden Schnee über der ganzen App, der dann sanft ausblendet
+function introSnow() {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const fx = $('#fx'), cv = document.createElement('canvas'), W = window.innerWidth, H = window.innerHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;transition:opacity 2.5s ease'; fx.appendChild(cv);
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const spr = []; for (let i = 0; i < 8; i++) spr.push(snowSprite(1.4 + rnd(i + 300) * 2.6, 0.45, 300 + i * 11));
+  const fl = []; let acc = 0, t0 = 0, last = 0;
+  const step = (now) => {
+    if (!t0) { t0 = now; last = now; } const t = now - t0, dt = Math.min(48, now - last) / 16.7; last = now;
+    if (t < 7000) { acc += Math.min(1, t / 1200) * dt * 0.9; while (acc >= 1) { acc -= 1; const z = 0.5 + Math.random() * 0.6; fl.push({ img: spr[Math.floor(Math.random() * spr.length)], x: Math.random() * (W + 40) - 20, y: -15, vy: (1 + Math.random() * 0.6) * z * 1.6, z, ph: Math.random() * 6.28, fr: 0.03 + Math.random() * 0.03, amp: 0.3 + Math.random() * 0.4, a: 0.55 + z * 0.35 }); } }
+    ctx.clearRect(0, 0, W, H); const wv = 0.2 * Math.sin(t * 0.0004);
+    for (let i = fl.length - 1; i >= 0; i--) { const f = fl[i]; f.ph += f.fr * dt; f.x += (wv * f.z + Math.sin(f.ph) * f.amp) * dt; f.y += f.vy * dt; if (f.y > H + 20) { fl.splice(i, 1); continue; } const s2 = f.img.width / dpr; ctx.globalAlpha = f.a; ctx.drawImage(f.img, f.x - s2 / 2, f.y - s2 / 2, s2, s2); }
+    ctx.globalAlpha = 1;
+    if (t > 6500 && cv.style.opacity !== '0') cv.style.opacity = '0';
+    if (t > 9500 || document.hidden) return cv.remove();
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { const c = document.querySelector('.festcard'); if (c && c.__snow) c.__snow.resume(); if (c && c.__dust) c.__dust.resume(); } });
+
+
+// ---------------------------------------------------------------- Heiligabend: goldener Lichtstaub im Sternenstrahl
+function initDust(card) {
+  if (card.__dust) return card.__dust.resume();
+  const cv = card.querySelector('canvas.dustcv'); if (!cv) return;
+  const W = card.clientWidth, H = card.clientHeight; if (!W || !H) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const bx = W * 0.49; // Mitte des Lichtstrahls (Stern oben, Krippe unten)
+  const spr = [1.1, 1.5, 2.2].map(r => { const c = document.createElement('canvas'), n = Math.ceil(r * 6 * dpr); c.width = c.height = n; const g = c.getContext('2d'), m = n / 2, gr = g.createRadialGradient(m, m, 0, m, m, m); gr.addColorStop(0, 'rgba(255,246,215,1)'); gr.addColorStop(.25, 'rgba(255,224,150,.75)'); gr.addColorStop(1, 'rgba(255,200,110,0)'); g.fillStyle = gr; g.fillRect(0, 0, n, n); return c; });
+  const mk = (y) => { const spread = 0.05 + (y / H) * 0.2; return { x: bx + (Math.random() - .5) * 2 * W * spread, y, vy: -(0.05 + Math.random() * 0.12), ph: Math.random() * 6.28, fr: 0.004 + Math.random() * 0.01, img: spr[Math.floor(Math.random() * 3)], a: 0.25 + Math.random() * 0.55, tw: 0.0015 + Math.random() * 0.003 }; };
+  const ps = Array.from({ length: 46 }, () => mk(H * (0.12 + Math.random() * 0.8)));
+  const S0 = { run: false, last: 0, vis: true };
+  const draw = (t) => { ctx.clearRect(0, 0, W, H); ps.forEach(p => { const tw = 0.55 + 0.45 * Math.sin(t * p.tw + p.ph), s = p.img.width / dpr; ctx.globalAlpha = p.a * tw; ctx.drawImage(p.img, p.x - s / 2, p.y - s / 2, s, s); }); ctx.globalAlpha = 1; };
+  if (reduce) { draw(0); card.__dust = { resume() {} }; return; }
+  const frame = (now) => {
+    if (!card.isConnected || document.hidden || !S0.vis) { S0.run = false; return; }
+    const dt = Math.min(48, now - (S0.last || now)) / 16.7; S0.last = now;
+    ps.forEach((p, i) => { p.ph += p.fr * dt; p.x += Math.sin(p.ph) * 0.12 * dt; p.y += p.vy * dt; if (p.y < H * 0.08) ps[i] = mk(H * (0.75 + Math.random() * 0.15)); });
+    draw(now); requestAnimationFrame(frame);
+  };
+  const api = { resume() { if (S0.run || !card.isConnected) return; S0.run = true; S0.last = 0; requestAnimationFrame(frame); } };
+  card.__dust = api;
+  try { new IntersectionObserver((en) => { S0.vis = en[0].isIntersecting; if (S0.vis) api.resume(); }, { threshold: 0.02 }).observe(card); } catch (e) {}
+  api.resume(); return api;
 }
 
 // ---------------------------------------------------------------- Date-Roulette
