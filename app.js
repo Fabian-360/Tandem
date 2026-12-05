@@ -720,7 +720,8 @@ function initSnow(card) {
   function frame(now) {
     if (!card.isConnected || document.hidden || S0.vis === false) { S0.running = false; S0.pausedAt = S0.last; return; }
     if (!S0.t0) { S0.t0 = now; S0.last = now; }
-    if (now - SCROLL.t < 180) { S0.last = now; S0.raf = requestAnimationFrame(frame); return; } // während des Scrollens nichts zeichnen
+    const scrolling = now - SCROLL.t < 180;
+    if (scrolling && (S0.odd = !S0.odd)) { S0.raf = requestAnimationFrame(frame); return; } // beim Scrollen nur jedes zweite Bild (Schnee läuft weiter, kostet halb so viel)
     const t = now - S0.t0, dt = Math.min(48, now - S0.last) / 16.7; S0.last = now;
     // Neue Flocken nur in den ersten 14 Sekunden (langsam ein- und ausblenden)
     const rate = Math.min(1, t / 2500); // schneit dauerhaft, solange das Festbild zu sehen ist
@@ -743,7 +744,7 @@ function initSnow(card) {
     }
     ctx.globalAlpha = 1;
     for (let i = 0; i < nb; i++) disp[i] += (hill[i] - disp[i]) * Math.min(1, 0.012 * dt); // Schnee wächst langsam und gleichmäßig
-    if (santa.on || now - (S0.hillAt || 0) > 110) { hctx.clearRect(0, 0, W, H); drawHill(hctx); S0.hillAt = now; }
+    if (santa.on || (!scrolling && now - (S0.hillAt || 0) > 110)) { hctx.clearRect(0, 0, W, H); drawHill(hctx); S0.hillAt = now; }
     ctx.drawImage(HC, 0, 0, W, H);
     santaMaybe(now, t);
     if (santa.on) { const bl = santaStep(dt); santaPile(bl); santaDraw(santa.x, santa.ph, { lean: santa.lean, pause: santa.pause > performance.now(), get mouth() { return santa.mouth; }, set mouth(v) { santa.mouth = v; } }); santaLip(bl); santaPuffs(); }
